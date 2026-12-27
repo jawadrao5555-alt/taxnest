@@ -2922,26 +2922,52 @@ async function deliveryAddressSnapshotWorkflow(page,t,v) {
   const data=await response.json();
   if(!response.ok()||!data.success||!data.customer?.id)throw new Error('Synthetic delivery customer setup failed');
   const bookUrl=baseUrl+'/pos/api/customer-addresses?customer_id='+data.customer.id;
+  // Replacing a caller on an open order now requires a deliberate confirmation.
+  const acceptSwitch = dialog => dialog.accept();
+  page.once('dialog',acceptSwitch);
   const [bookResponse]=await Promise.all([
     page.waitForResponse(r=>r.url()===bookUrl&&r.request().method()==='GET'),
     page.evaluate(customer=>{
-      window.Alpine.$data(document.querySelector('[data-tn-sale-root]')).selectCustomerFromPhone(customer);
+      const d=window.Alpine.$data(document.querySelector('[data-tn-sale-root]'));
+      d.customerPhoneQuery=customer.phone;
+      d.selectCustomerFromPhone(customer);
+      if (d.selectedCustomer?.id !== customer.id) throw new Error('Confirmed profile was not selected');
     },data.customer),
   ]);
+  page.off('dialog',acceptSwitch);
   const book=await bookResponse.json();
   if(!bookResponse.ok()||!book.addresses?.some(entry=>entry.address===address))throw new Error('Saved default address missing from the real customer address book');
   await openMobileCart(page,v,['Current Order']);
-  let contactPrompts=0;
   const correctedPhone='0300'+String(3000000+v.width);
-  const acceptContact=dialog=>dialog.accept(contactPrompts++===0?'Synthetic corrected contact':correctedPhone);
-  page.on('dialog',acceptContact);
+  const editor=page.locator('#tn-order-contact[open]');
+  await page.locator('[data-edit-customer-contact]:visible').click();
+  const phoneInput=editor.locator('[name="phone"]');
+  const updateButton=editor.locator('[data-action="update"]');
+  const createButton=editor.locator('[data-action="create"]');
+  // Only one digit differs. A number that already belongs to the caller
+  // must be offered as a selection without renaming or duplicating either row.
+  await phoneInput.fill(callerPhone);
+  const match=editor.locator('[data-field="matches"] section').filter({hasText:callerPhone});
+  await match.locator('[data-action="use"]').waitFor({state:'visible'});
+  if(await updateButton.isVisible() || await createButton.isVisible() || !(await match.innerText()).includes(callerData.customer.name)) {
+    throw new Error('A one-digit collision did not identify the saved caller');
+  }
+  page.once('dialog',dialog=>dialog.dismiss());
+  await match.locator('[data-action="use"]').click();
+  if(await phoneInput.inputValue()!==callerPhone || await addressPicker.inputValue()!==address)throw new Error('Declining a profile change altered delivery details');
+  await phoneInput.fill(correctedPhone);
+  await createButton.waitFor({state:'visible'});
+  await updateButton.waitFor({state:'visible'});
+  await editor.locator('[name="name"]').fill('Synthetic corrected contact');
+  page.once('dialog',dialog=>dialog.accept());
   const [contactResponse]=await Promise.all([
     page.waitForResponse(r=>r.url().endsWith('/pos/api/customers/'+data.customer.id+'/contact')&&r.request().method()==='PATCH'),
-    page.locator('[data-edit-customer-contact]:visible').click(),
+    updateButton.click(),
   ]);
-  page.off('dialog',acceptContact);
   const corrected=await contactResponse.json();
   if(!contactResponse.ok()||!corrected.success||corrected.customer.id!==data.customer.id||corrected.customer.phone!==correctedPhone)throw new Error('Actual customer contact correction failed');
+  if(corrected.customer.name!=='Synthetic corrected contact')throw new Error('Customer name was not corrected');
+  await editor.waitFor({state:'hidden'});
   data.customer=corrected.customer;
   await page.waitForFunction(phone=>window.Alpine.$data(document.querySelector('[data-tn-sale-root]')).selectedCustomer?.phone===phone,correctedPhone);
   await saveEvidenceScreenshot(page,'customer-contact-corrected-'+v.width+'.png');
@@ -3042,6 +3068,9 @@ async function deliveryAddressSnapshotWorkflow(page,t,v) {
   // Actual UI DTO without address, as happens in the customer picker. Server book is delayed.
   await page.evaluate(customer=>{
     const d=window.Alpine.$data(document.querySelector('[data-tn-sale-root]'));
+    // Same-profile re-selection now keeps a confirmed destination. Start
+    // without a selection to exercise the no-address DTO and the real wait.
+    d.clearCustomerInput();
     d.orderType='delivery';d.selectCustomerFromPhone({id:customer.id,name:customer.name,phone:customer.phone});
     d.cart=[{cart_uid:'qa-address',item_id:null,item_type:'manual',item_name:'Synthetic address proof',quantity:1,unit_price:100,is_tax_exempt:true,special_notes:''}];
     d.lastPayTime=0;

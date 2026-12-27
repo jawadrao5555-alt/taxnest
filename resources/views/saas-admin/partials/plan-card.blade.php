@@ -138,7 +138,7 @@
             @if($plan->product_type === 'di')
             <div>
                 <label class="text-[10px] text-gray-500 dark:text-gray-400 uppercase">Annual Price (PKR / 12 mo — leave blank to keep the current annual setting)</label>
-                <input type="number" name="price_yearly" min="0" value="{{ $plan->price_yearly ?? '' }}" step="1" class="w-full bg-gray-800 border border-gray-700 rounded-lg text-white text-sm px-3 py-1.5 focus:ring-2 focus:ring-indigo-500">
+                <input type="number" name="price_yearly" min="0" value="{{ $plan->price_yearly ?? '' }}" step="0.01" class="w-full bg-gray-800 border border-gray-700 rounded-lg text-white text-sm px-3 py-1.5 focus:ring-2 focus:ring-indigo-500">
             </div>
             @endif
             <div>

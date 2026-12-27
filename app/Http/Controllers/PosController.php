@@ -25,6 +25,7 @@ use App\Models\Ingredient;
 use App\Services\AuditLogService;
 use App\Services\PraIntegrationService;
 use App\Services\PosFeatureService;
+use App\Services\PosCustomerPhoneIdentity;
 use App\Services\PosPlanComparisonService;
 use App\Services\RestaurantOrderPaymentCalculator;
 use App\Support\PosPaymentBuckets;
@@ -2851,13 +2852,14 @@ class PosController extends Controller
         // truth and finds EVERY customer. Deliberately NOT in the boot
         // fingerprint — new customers must never force a cached-screen reload.
         $custBakeCap = 500;
-        $customersTruncated = PosCustomer::where('company_id', $companyId)->count() > $custBakeCap;
+        $custBase = PosCustomerPhoneIdentity::selectableCustomers((int) $companyId);
+        $customersTruncated = (clone $custBase)->count() > $custBakeCap;
         $customers = $customersTruncated
-            ? PosCustomer::where('company_id', $companyId)
+            ? (clone $custBase)
                 ->orderByDesc('updated_at')->limit($custBakeCap)
                 ->get(['id', 'name', 'phone'])
                 ->sortBy('name', SORT_NATURAL | SORT_FLAG_CASE)->values()
-            : PosCustomer::where('company_id', $companyId)->orderBy('name')->get(['id', 'name', 'phone']);
+            : $custBase->orderBy('name')->get(['id', 'name', 'phone']);
         $taxRate = PosTaxRule::getRateForMethod('cash', $company);
         $taxRules = PosTaxRule::effectiveRules($company);
 
@@ -4808,7 +4810,7 @@ class PosController extends Controller
                 $savedCustomerId = $transaction->customer_id === null ? null : (int) $transaction->customer_id;
                 if ($requestedCustomerId !== $savedCustomerId) {
                     $selected = $requestedCustomerId === null ? null
-                        : PosCustomer::where('company_id', $companyId)->findOrFail($requestedCustomerId);
+                        : PosCustomerPhoneIdentity::selectableCustomers((int) $companyId)->findOrFail($requestedCustomerId);
                     $customerChange = [
                         'customer_id' => $selected?->id,
                         'customer_name' => $selected?->name,
@@ -11106,19 +11108,110 @@ class PosController extends Controller
         return response()->json(['addresses' => $addresses]);
     }
 
-    /** Explicit contact correction; the legacy name-only API stays unchanged. */
+    /** FBR has historically limited profile phone changes to management. */
+    private function canCorrectCheckoutPhone(Request $request): bool
+    {
+        if (!$request->routeIs('fbrpos.*')) {
+            return true; // Existing PRA checkout permission.
+        }
+        $actor = auth('fbrpos')->user();
+        return $actor?->isPosAdmin() && !in_array($actor->pos_role, ['pos_cashier', 'local_viewer'], true);
+    }
+
+    private function checkoutChoicesResponse(Request $request, string $phone, bool $conflict = false)
+    {
+        $fbr = $request->routeIs('fbrpos.*');
+        $result = PosCustomerPhoneIdentity::checkoutChoices((int) app('currentCompanyId'), $phone, $fbr);
+        $result['can_edit_phone'] = $this->canCorrectCheckoutPhone($request);
+        $result['manage_url'] = null;
+        if (in_array($result['status'], ['inactive', 'ambiguous'], true)) {
+            $user = auth($fbr ? 'fbrpos' : 'pos')->user();
+            $canManage = $fbr ? $result['can_edit_phone']
+                : (\App\Services\PosAccessService::customAllows($user, 'customers') ?? $user->isPosAdmin());
+            if ($canManage) {
+                $result['manage_url'] = route($fbr ? 'fbrpos.customers' : 'pos.customers', ['q' => $phone], false);
+            }
+        }
+        if ($conflict) {
+            $result['success'] = false;
+            $result['message'] = match ($result['status']) {
+                'ambiguous' => __('pos.customer_phone_ambiguous'),
+                'inactive' => __('pos.receipt_customer').' · '.__('pos.inactive_word'),
+                'available' => __('pos.customer_contact_changed'),
+                default => __('pos.customer_contact_duplicate'),
+            };
+        }
+        return response()->json($result, $conflict ? 422 : 200)->header('Cache-Control', 'no-store, private');
+    }
+
+    /** POST keeps the typed number out of the lookup URL and access logs. */
+    public function apiResolveCheckoutCustomer(Request $request)
+    {
+        $phone = trim($request->validate(['phone' => 'required|string|max:30'])['phone']);
+        if (!PosCustomerPhoneIdentity::completeCheckoutPhone($phone)) {
+            return response()->json(['success' => false, 'message' => __('pos.customer_contact_invalid')], 422);
+        }
+        return $this->checkoutChoicesResponse($request, $phone);
+    }
+
+    /** Strict creation. An existing row is a choice to confirm, never a newly saved customer. */
+    public function apiCreateCheckoutCustomer(Request $request)
+    {
+        $fbr = $request->routeIs('fbrpos.*');
+        $input = $request->validate([
+            'phone' => $fbr ? 'required|string|max:20' : 'required|string|max:30',
+            'name' => $fbr ? 'required|string|max:255' : 'nullable|string|max:255',
+            'address' => 'nullable|string|max:500',
+        ]);
+        $phone = trim($input['phone']);
+        if (!PosCustomerPhoneIdentity::completeCheckoutPhone($phone)) {
+            return response()->json(['success' => false, 'message' => __('pos.customer_contact_invalid')], 422);
+        }
+        // Recheck under the same company lock as old terminals and corrections.
+        // Preserve the get-or-create response only for the old customer-store API.
+        $result = PosCustomerPhoneIdentity::findOrCreateAtCheckout((int) app('currentCompanyId'), $phone, $input);
+        if (!$result['success'] || !empty($result['existing'])) {
+            return $this->checkoutChoicesResponse($request, $phone, true);
+        }
+        return response()->json([
+            'success' => true,
+            'customer' => $result['customer']->only(['id', 'name', 'phone', 'address']),
+        ])->header('Cache-Control', 'no-store, private');
+    }
+
+    /** Guard only the fields sent by the client. Older name-only callers send neither. */
+    private function checkoutContactChanged(PosCustomer $customer, array $input): bool
+    {
+        foreach (['name', 'phone'] as $field) {
+            $key = 'expected_'.$field;
+            if (array_key_exists($key, $input) && trim((string) $customer->{$field}) !== trim((string) $input[$key])) {
+                return true;
+            }
+        }
+        return !PosCustomerPhoneIdentity::activeProfile($customer);
+    }
+
+    /** Explicit profile correction never moves an order or rewrites a bill. */
     public function apiUpdateCustomerContact(Request $request, $id)
     {
+        abort_unless($this->canCorrectCheckoutPhone($request), 403);
+        $fbr = $request->routeIs('fbrpos.*');
+        $actorId = auth($fbr ? 'fbrpos' : 'pos')->id();
         $companyId = app('currentCompanyId');
         $input = $request->validate([
             'name' => ['required', 'string', 'max:255'],
-            'phone' => ['required', 'string', 'max:30', 'regex:/^[0-9+().\s-]+$/u'],
+            'phone' => ['required', 'string', $fbr ? 'max:20' : 'max:30', 'regex:/^[0-9+().\s-]+$/u'],
             'expected_phone' => ['present', 'nullable', 'string', 'max:30'],
+            'expected_name' => ['sometimes', 'nullable', 'string', 'max:255'],
         ]);
         $name = trim($input['name']);
         $phone = trim($input['phone']);
-        $digits = \App\Services\PosCustomerPhoneIdentity::searchDigits($phone);
-        if ($name === '' || strlen($digits) < 10 || strlen($digits) > 15) {
+        // Older PRA builds supplied only expected_phone. Keep their length
+        // validation for existing formats; the new dialog sends expected_name.
+        $legacy = !$fbr && !array_key_exists('expected_name', $input);
+        $length = strlen(PosCustomerPhoneIdentity::searchDigits($phone));
+        $valid = $legacy ? ($length >= 10 && $length <= 15) : PosCustomerPhoneIdentity::completeCheckoutPhone($phone);
+        if ($name === '' || !$valid) {
             return response()->json(['success' => false, 'message' => __('pos.customer_contact_invalid')], 422);
         }
         // Fail closed if identity locking is unavailable. Share the existing
@@ -11130,26 +11223,26 @@ class PosController extends Controller
                 $lock->block(3);
                 $locks[] = $lock;
             }
-            return DB::transaction(function () use ($companyId, $id, $name, $phone, $input) {
+            return DB::transaction(function () use ($companyId, $id, $name, $phone, $input, $request, $actorId) {
                 // Serialize corrections and inspect only this company's identities.
                 Company::whereKey($companyId)->lockForUpdate()->firstOrFail();
-                $customers = PosCustomer::where('company_id', $companyId)->lockForUpdate()->get(['id', 'phone']);
-                $current = $customers->first(fn ($row) => (int) $row->id === (int) $id);
-                if (!$current) return response()->json(['success' => false, 'message' => __('pos.customer_not_found')], 404);
-                if (trim((string) $current->phone) !== trim((string) $input['expected_phone'])) {
+                $customer = PosCustomer::where('company_id', $companyId)->lockForUpdate()->find((int) $id);
+                if (!$customer) return response()->json(['success' => false, 'message' => __('pos.customer_not_found')], 404);
+                if ($this->checkoutContactChanged($customer, $input)) {
                     return response()->json(['success' => false, 'message' => __('pos.customer_contact_changed')], 409);
                 }
-                $canonical = \App\Services\PosCustomerPhoneIdentity::canonical($phone);
-                if ($customers->contains(fn ($row) => (int) $row->id !== (int) $id
-                    && \App\Services\PosCustomerPhoneIdentity::canonical($row->phone) === $canonical)) {
-                    return response()->json(['success' => false, 'message' => __('pos.customer_contact_duplicate')], 422);
+                if (PosCustomerPhoneIdentity::canonical($customer->phone) !== PosCustomerPhoneIdentity::canonical($phone)) {
+                    $owners = PosCustomer::where('company_id', $companyId)->whereKeyNot($customer->id);
+                    PosCustomerPhoneIdentity::constrain($owners, 'phone', $phone, false);
+                    if ($owners->lockForUpdate()->first(['id'])) {
+                        return $this->checkoutChoicesResponse($request, $phone, true);
+                    }
                 }
-                $customer = PosCustomer::where('company_id', $companyId)->findOrFail((int) $id);
                 $before = $customer->only(['name', 'phone']);
                 $customer->update(['name' => $name, 'phone' => $phone]);
                 if ($customer->wasChanged(['name', 'phone'])) {
                     AuditLogService::log('pos_customer_contact_changed', 'PosCustomer', $customer->id,
-                        $before, $customer->only(['name', 'phone']), $companyId, auth('pos')->id());
+                        $before, $customer->only(['name', 'phone']), $companyId, $actorId);
                 }
                 return response()->json(['success' => true, 'customer' => $customer->only(['id', 'name', 'phone', 'address'])])
                     ->header('Cache-Control', 'no-store, private');
@@ -11173,6 +11266,8 @@ class PosController extends Controller
         $companyId = app('currentCompanyId');
         $validated = $request->validate([
             'name' => 'required|string|max:255',
+            'expected_name' => 'sometimes|nullable|string|max:255',
+            'expected_phone' => 'sometimes|nullable|string|max:30',
         ]);
 
         $name = trim($validated['name']);
@@ -11183,26 +11278,27 @@ class PosController extends Controller
             ], 422);
         }
 
-        $customer = \App\Models\PosCustomer::where('company_id', $companyId)
-            ->find((int) $id);
-        if (!$customer) {
+        $guarded = array_key_exists('expected_name', $validated) || array_key_exists('expected_phone', $validated);
+        $actorId = auth($request->routeIs('fbrpos.*') ? 'fbrpos' : 'pos')->id();
+        return DB::transaction(function () use ($companyId, $id, $name, $validated, $guarded, $actorId) {
+            $customer = PosCustomer::where('company_id', $companyId)->lockForUpdate()->find((int) $id);
+            if (!$customer) {
+                return response()->json(['success' => false, 'message' => __('pos.customer_not_found')], 404);
+            }
+            if ($guarded && $this->checkoutContactChanged($customer, $validated)) {
+                return response()->json(['success' => false, 'message' => __('pos.customer_contact_changed')], 409);
+            }
+            $before = $customer->only(['name', 'phone']);
+            $customer->update(['name' => $name]);
+            if ($guarded && $customer->wasChanged('name')) {
+                AuditLogService::log('pos_customer_contact_changed', 'PosCustomer', $customer->id,
+                    $before, $customer->only(['name', 'phone']), $companyId, $actorId);
+            }
             return response()->json([
-                'success' => false,
-                'message' => __('pos.customer_not_found'),
-            ], 404);
-        }
-
-        $customer->update(['name' => $name]);
-
-        return response()->json([
-            'success' => true,
-            'customer' => [
-                'id' => $customer->id,
-                'name' => $customer->name,
-                'phone' => $customer->phone,
-                'address' => $customer->address,
-            ],
-        ])->header('Cache-Control', 'no-store, private');
+                'success' => true,
+                'customer' => $customer->only(['id', 'name', 'phone', 'address']),
+            ])->header('Cache-Control', 'no-store, private');
+        }, 3);
     }
 
     public function updateSavedCustomerAddress(Request $request, int $customer, int $address)

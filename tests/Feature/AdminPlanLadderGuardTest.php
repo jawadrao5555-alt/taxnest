@@ -68,6 +68,7 @@ class AdminPlanLadderGuardTest extends TestCase
             $table->decimal('price', 12, 2)->default(0);
             $table->decimal('price_monthly', 12, 2)->nullable();
             $table->decimal('price_quarterly', 12, 2)->nullable();
+            $table->decimal('price_yearly', 10, 2)->nullable();
             $table->decimal('compare_at', 12, 2)->nullable();
             $table->integer('invoice_limit')->default(0);
             $table->integer('user_limit')->nullable();
@@ -279,6 +280,7 @@ class AdminPlanLadderGuardTest extends TestCase
     {
         DB::table('pricing_plans')->insert([
             'name' => 'Example DI',
+            'price_yearly' => '17990.50',
             'product_type' => 'di',
             'invoice_limit' => -1,
         ]);
@@ -307,7 +309,10 @@ class AdminPlanLadderGuardTest extends TestCase
                 $this->assertSame((string) $min, $input->getAttribute('min'), "$mode $field");
                 $this->assertSame($field === 'invoice_limit', $input->hasAttribute('required'));
                 if ($field === 'price_yearly') {
-                    $this->assertSame('1', $input->getAttribute('step'));
+                    $this->assertSame($mode === 'editing' ? '0.01' : '1', $input->getAttribute('step'));
+                    if ($mode === 'editing') {
+                        $this->assertContains($input->getAttribute('value'), ['17990.50', '17990.5']);
+                    }
                 }
             }
         }

@@ -232,7 +232,7 @@
                     </td>
                     <td class="c">{{ $item->uom ?? 'U' }}</td>
                     <td class="c">{{ $fmtQty($item->quantity) }}</td>
-                    <td class="r">{{ $item->is_tax_exempt ? 'Exempt' : number_format($item->tax_rate, 0) . '%' }}</td>
+                    <td class="r">{{ $item->is_third_schedule ? __('pos.third_sch_badge') : ($item->is_tax_exempt ? __('pos.exempt') : ($item->tax_rate === null ? '—' : (float) $item->tax_rate . '%')) }}</td>
                     <td class="r">{{ number_format($item->unit_price, 2) }}</td>
                     <td class="r">{{ number_format($item->subtotal, 2) }}</td>
                 </tr>
@@ -255,7 +255,7 @@
                  to FBR are never affected (mirrors the PRA show_tax rule). --}}
             @if($rd['show_tax'] ?? true)
             <div class="total-row">
-                <div class="lbl">{{ __('pos.receipt_tax') }} ({{ number_format($transaction->tax_rate, 0) }}%)</div>
+                <div class="lbl">@include('fbr-pos.partials.tax-total-label')</div>
                 <div class="val">PKR {{ number_format($transaction->tax_amount, 2) }}</div>
             </div>
             @endif

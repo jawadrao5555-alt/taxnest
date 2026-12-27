@@ -462,6 +462,96 @@ class PosThirdScheduleBillingTest extends TestCase
             'Client payload must NOT override DB: non-flagged catalog product must not become Third Schedule');
     }
 
+    #[\PHPUnit\Framework\Attributes\TestWith(['percentage', 10, 'percentage'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['amount', 30, 'fixed'])]
+    #[\PHPUnit\Framework\Attributes\TestWith(['fixed', 30, 'fixed'])]
+    public function test_fbr_discounted_product_lines_keep_their_tax_evidence_on_customer_copies(
+        string $type, int $value, string $savedType
+    ): void
+    {
+        Schema::table('companies', fn (Blueprint $table) => $table->string('fbr_pos_id')->default('1010'));
+        Schema::create('subscriptions', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('company_id');
+            $table->boolean('active');
+            $table->string('override_type');
+            $table->timestamps();
+        });
+        DB::table('subscriptions')->insert(['company_id' => $this->companyId, 'active' => true, 'override_type' => 'lifetime']);
+        Schema::create('pricing_plans', function (Blueprint $table) {
+            $table->id();
+            $table->boolean('is_trial');
+            $table->string('product_type');
+            $table->decimal('price');
+        });
+        Schema::table('companies', fn (Blueprint $table) => $table->boolean('fbr_pos_enabled')->default(true));
+        DB::table('companies')->where('id', $this->companyId)->update([
+            'product_type' => 'fbrpos', 'is_internal_account' => true, 'status' => 'active',
+        ]);
+        $userId = DB::table('users')->insertGetId([
+            'company_id' => $this->companyId, 'role' => 'company_admin', 'pos_role' => 'pos_admin',
+            'name' => 'Fixture', 'email' => 'fixture@example.test', 'password' => bcrypt('test'),
+        ]);
+        $this->actingAs(\App\Models\User::findOrFail($userId), 'fbrpos');
+
+        $standard = $this->makeFbrProduct(['name' => 'Standard', 'default_tax_rate' => 5.5]);
+        $third = $this->makeFbrProduct(['name' => 'Scheduled', 'is_third_schedule' => true]);
+        $line = fn ($product, $qty, $discount) => [
+            'product_id' => $product->id, 'item_name' => $product->name, 'uom' => 'U',
+            'quantity' => $qty, 'unit_price' => 150, 'item_discount' => $discount,
+            'tax_rate' => $product->default_tax_rate, 'is_tax_exempt' => false,
+        ];
+        $response = $this->withSession(['_token' => 'fixture'])->withHeader('X-CSRF-TOKEN', 'fixture')->postJson(route('fbrpos.store'), [
+            'items' => [$line($standard, 2, 100), $line($third, 1, 50), $line($standard, 1, 150)],
+            'payment_method' => 'cash', 'cash_received' => 500,
+            'discount_type' => $type, 'discount_value' => $value,
+            'tax_inclusive' => false, 'offline_uuid' => 'product-label-' . uniqid(),
+        ])->assertOk()->json();
+        $this->assertTrue($response['success'] ?? false, json_encode($response));
+        $bill = \App\Models\FbrPosTransaction::with('items')->findOrFail($response['transaction_id']);
+        $this->assertSame($savedType, $bill->discount_type);
+        $this->assertCount(3, $bill->items);
+        $this->assertSame(281.0, (float) $bill->total_amount);
+        // Build only, using the same original snapshots as the Agent. Never submit.
+        $service = app(\App\Services\FbrService::class);
+        $payload = $service->buildFbrPosPayload($bill);
+        $this->assertSame(1010, $payload['POSID']);
+        $this->assertSame(4.0, $payload['TotalQuantity']);
+        $this->assertSame(300.0, $payload['TotalSaleValue']);
+        $this->assertSame(11.0, $payload['TotalTaxCharged']);
+        $this->assertCount(3, $payload['Items']);
+        $this->assertSame([200.0, 100.0, 0.0], array_column($payload['Items'], 'SaleValue'));
+        $this->assertSame([100.0, 50.0, 150.0], array_column($payload['Items'], 'Discount'));
+        $this->assertSame([5.5, 0.0, 5.5], array_column($payload['Items'], 'TaxRate'));
+        $this->assertSame([11.0, 0.0, 0.0], array_column($payload['Items'], 'TaxCharged'));
+        $this->assertSame(30.0, $payload['Discount']);
+        $this->assertSame(281.0, $payload['TotalBillAmount']);
+
+        DB::table('products')->where('company_id', $this->companyId)->update(['default_tax_rate' => 18, 'is_third_schedule' => false]);
+        $this->assertSame($payload, $service->buildFbrPosPayload($bill->fresh('items')));
+
+        $receipt = $this->get(route('fbrpos.receipt', $bill->id))->assertOk()->getContent();
+        $invoice = view('fbr-pos.invoice-pdf', ['company' => Company::find($this->companyId), 'transaction' => $bill])->render();
+        foreach ([$receipt, $invoice] as $copy) {
+            $this->assertStringContainsString('3rd Sch', $copy);
+            $this->assertStringContainsString('PKR 11.00', $copy);
+            $this->assertStringNotContainsString(__('pos.receipt_tax').' (18%)', $copy);
+        }
+        $this->assertStringContainsString('5.5%', $invoice);
+        $this->assertStringStartsWith('%PDF-', $this->get(route('fbrpos.pdf', $bill->id))->assertOk()->getContent());
+
+        $company = Company::find($this->companyId);
+        $screen = view('fbr-pos.universal', ['canManageKhata' => false, 'company' => $company, 'products' => collect([$standard, $third])])->render();
+        $this->assertStringNotContainsString('window.TXT.tax_paren + taxRate', $screen);
+        $this->assertStringContainsString('Number(thirdScheduleAmount)', $screen);
+        $this->assertStringNotContainsString("'-Rs. ' + Number(exemptAmount)", $screen);
+        $this->assertStringContainsString('<span>'.__('pos.receipt_tax').'</span><span x-text=', $screen);
+
+        $bill->setRelation('items', $bill->items->where('product_id', $standard->id)->values());
+        $label = view('fbr-pos.partials.tax-total-label', ['transaction' => $bill])->render();
+        $this->assertSame(__('pos.receipt_tax').' (5.5%)', trim($label));
+    }
+
     // ─────────────────────────────────────────────────────────────────────────
     // Test C — FBR store(): DB-flagged Third Schedule product → 0 tax persisted
     // ─────────────────────────────────────────────────────────────────────────

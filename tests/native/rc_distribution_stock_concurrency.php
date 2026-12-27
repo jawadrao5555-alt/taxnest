@@ -130,3 +130,6 @@ try {
         }
     }
 }
+
+\Tests\Support\DistributionPurchaseRecovery::verify($actor, $source, $item, $unit);
+echo "PASS: native Distribution interrupted receipt and credit reconcile after retry\n";

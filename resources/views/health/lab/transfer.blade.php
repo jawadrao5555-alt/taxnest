@@ -10,6 +10,8 @@
             <section class="space-y-2 rounded-xl border p-4" aria-label="Transfer result">
                 <h2 class="text-lg font-semibold" data-transfer-status="{{ $result['status'] }}">
                     {{ [
+                        'catalogue_created' => 'One inactive catalogue test created in rehearsal',
+                        'catalogue_replayed' => 'Original inactive test verified. No duplicate created.',
                         'valid_preview' => 'Preview ready for review',
                         'blocked' => 'Batch blocked, no changes made',
                         'staged' => 'Batch staged in QA',
@@ -18,6 +20,14 @@
                         'unreconciled' => 'Invoice balances do not yet reconcile',
                     ][$result['status']] }}
                 </h2>
+                @isset($result['intent'])
+                    <form method="post" action="{{ route('health.lab.transfer.catalogue') }}">
+                        @csrf
+                        <input type="hidden" name="intent" value="{{ $result['intent'] }}">
+                        <label><input type="checkbox" required name="confirm_inactive" value="1"> I checked this fictional staged test and price for the company-wide catalogue.</label>
+                        <button type="submit" class="underline">Create one inactive test in rehearsal</button>
+                    </form>
+                @endisset
                 @isset($result['source_records'])
                     <p>Source records: {{ $result['source_records'] }}</p>
                     <p>Insert: {{ $result['planned']['insert'] }} · Update: {{ $result['planned']['update'] }} · Unchanged: {{ $result['planned']['unchanged'] }}</p>

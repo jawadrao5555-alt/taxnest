@@ -428,6 +428,132 @@ class PosBranchIsolationTest extends TestCase
 
     // ── fixtures ─────────────────────────────────────────────────────────────
 
+    private function hazriHttpOwner(): User
+    {
+        Schema::table('pricing_plans', function (Blueprint $table) {
+            $table->boolean('hazri_enabled')->default(false);
+        });
+        Schema::create('pos_user_sessions', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('company_id');
+            $table->unsignedBigInteger('user_id');
+            $table->dateTime('login_at');
+            $table->dateTime('logout_at')->nullable();
+            $table->dateTime('last_activity_at')->nullable();
+            $table->string('ip')->nullable();
+            $table->timestamps();
+        });
+        $company = $this->makeCompany();
+        $this->subscribe($company, ['hazri_enabled' => true]);
+        $owner = $this->makeUser($company);
+        $this->actingAs($owner, 'pos');
+        return $owner;
+    }
+
+    private function hazriPayrollReads(): int
+    {
+        // The daily panel legitimately reads bills. Only the payroll summary
+        // groups the same ledger by creator AND business day.
+        return collect(DB::getQueryLog())->filter(static function ($entry) {
+            $sql = strtolower(str_replace(['"', chr(96)], '', $entry['query']));
+            return str_contains($sql, 'pos_transactions')
+                && preg_match('/group\s+by\s+created_by\s*,\s*business_date/', $sql);
+        })->count();
+    }
+
+    public function test_hazri_daily_get_has_no_payroll_range_or_download(): void
+    {
+        $owner = $this->hazriHttpOwner();
+        DB::enableQueryLog();
+        $page = $this->get(route('pos.reports.hazri'))->assertOk()->assertViewIs('pos.reports-hazri');
+        $this->assertSame(PosBusinessDay::current($owner->company_id), $page->viewData('date'));
+        foreach (['rangeRows', 'rangeBioRows', 'rangeError', 'dateFrom', 'dateTo'] as $key) {
+            $page->assertViewHas($key, fn ($value) => $value === null);
+        }
+        $page->assertDontSee(route('pos.reports.hazri.payroll-pdf'), false);
+        $this->get(route('pos.reports.hazri.payroll-pdf'))->assertStatus(400);
+        $this->assertSame(0, $this->hazriPayrollReads());
+    }
+
+    public function test_hazri_invalid_pairs_do_not_query_payroll_or_offer_an_export(): void
+    {
+        $this->hazriHttpOwner();
+        DB::enableQueryLog();
+        foreach ([
+            ['date_from' => '2024-02-29'], ['date_to' => '2024-02-29'],
+            ['date_from' => '', 'date_to' => ''],
+            ['date_from' => '2025-02-29', 'date_to' => '2025-03-01'],
+            ['date_from' => '2024-02-01', 'date_to' => '2024-02-30'],
+            ['date_from' => '2024-2-01', 'date_to' => '2024-02-29'],
+            ['date_from' => ['2024-02-01'], 'date_to' => '2024-02-29'],
+        ] as $query) {
+            $page = $this->get(route('pos.reports.hazri', $query))->assertOk();
+            $page->assertViewHas('rangeError', __('pos.payroll_range_invalid'))
+                ->assertSee(__('pos.payroll_range_invalid'))
+                ->assertDontSee(route('pos.reports.hazri.payroll-pdf'), false);
+            foreach (['rangeRows', 'rangeBioRows'] as $key) {
+                $page->assertViewHas($key, fn ($value) => $value === null);
+            }
+            $pdf = $this->get(route('pos.reports.hazri.payroll-pdf', $query))->assertStatus(400);
+            $this->assertFalse($pdf->headers->has('Content-Disposition'));
+            $this->assertSame(0, $this->hazriPayrollReads());
+        }
+    }
+
+    public function test_hazri_leap_day_http_report_and_pdf_share_scoped_rows(): void
+    {
+        $owner = $this->hazriHttpOwner();
+        $foreign = $this->makeUser($this->makeCompany(), ['name' => 'Foreign staff']);
+        $outside = $this->makeUser($owner->company_id, ['name' => 'Outside window']);
+        foreach ([[$owner, '2024-02-29'], [$foreign, '2024-02-29'], [$outside, '2024-03-01']] as [$actor, $date]) {
+            DB::table('pos_user_sessions')->insert([
+                'company_id' => $actor->company_id, 'user_id' => $actor->id,
+                'login_at' => $date.' 09:00:00', 'logout_at' => $date.' 10:00:00',
+            ]);
+            $id = $this->makeBill($actor->company_id, 'HZ-'.$actor->id, 100, null);
+            DB::table('pos_transactions')->where('id', $id)->update([
+                'business_date' => $date, 'created_by' => $actor->id,
+            ]);
+        }
+        $range = ['date_from' => '2024-02-29', 'date_to' => '2024-02-29'];
+        $url = route('pos.reports.hazri.payroll-pdf', $range);
+        DB::enableQueryLog();
+        $page = $this->get(route('pos.reports.hazri', $range))->assertOk()->assertSee($url);
+        foreach ($range as $name => $value) {
+            $page->assertSee('type="date" name="'.$name.'" value="'.$value.'"', false);
+        }
+        $rows = $page->viewData('rangeRows');
+        $this->assertCount(1, $rows);
+        $this->assertSame((int) $owner->id, (int) $rows[0]->user_id);
+        $this->assertSame(1, $rows[0]->total_bills);
+        $this->assertSame(110.0, $rows[0]->total_revenue);
+        $this->assertSame(1, $this->hazriPayrollReads());
+        $rendered = null;
+        \Illuminate\Support\Facades\View::composer('pos.reports-hazri-payroll-pdf', function ($view) use (&$rendered) {
+            $rendered = $view->getData()['rangeRows'];
+        });
+        $pdf = $this->get($url)->assertOk()->assertHeader('Content-Type', 'application/pdf')
+            ->assertDownload('Payroll-Hazri-2024-02-29-to-2024-02-29.pdf');
+        $this->assertStringStartsWith('%PDF-', $pdf->getContent());
+        $this->assertEquals($rows, $rendered);
+        $this->assertSame(2, $this->hazriPayrollReads());
+    }
+
+    public function test_hazri_cashier_is_denied_before_date_validation_or_payroll_query(): void
+    {
+        $owner = $this->hazriHttpOwner();
+        $this->actingAs($this->makeUser($owner->company_id, [
+            'role' => 'user', 'pos_role' => 'pos_cashier',
+        ]), 'pos');
+        DB::enableQueryLog();
+        foreach (['pos.reports.hazri', 'pos.reports.hazri.payroll-pdf'] as $name) {
+            foreach ([['date_from' => 'invalid'], ['date_from' => '2024-02-29', 'date_to' => '2024-02-29']] as $query) {
+                $this->getJson(route($name, $query))->assertForbidden();
+            }
+        }
+        $this->assertSame(0, $this->hazriPayrollReads());
+    }
+
     /** Reporting-OFF POS company that survives PosAuth + company.approval. */
     private function makeCompany(array $attrs = []): int
     {

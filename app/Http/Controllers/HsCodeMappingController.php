@@ -401,10 +401,16 @@ class HsCodeMappingController extends Controller
                 $confidence = 'building';
             }
 
+            // apiRecordResponse stores provenance in these two generated fields.
+            // Shared suggestions have no tenant ownership key. Keep the variant,
+            // but never infer access to provenance from a creator ID or free text.
+            $generatedLabel = str_starts_with((string) $m->label, 'Company Custom:');
+            $generatedNote = str_starts_with((string) $m->notes, 'Auto-created from company custom input (Company ID:');
+
             return [
                 'id' => $m->id,
                 'hs_code' => $m->hs_code,
-                'label' => $m->label,
+                'label' => $generatedLabel ? 'Company Custom' : $m->label,
                 'sale_type' => $m->sale_type,
                 'tax_rate' => (float) $m->tax_rate,
                 'sro_applicable' => $m->sro_applicable,
@@ -415,7 +421,7 @@ class HsCodeMappingController extends Controller
                 'pct_code' => $m->pct_code,
                 'default_uom' => $m->default_uom,
                 'buyer_type' => $m->buyer_type,
-                'notes' => $m->notes,
+                'notes' => $generatedNote ? null : $m->notes,
                 'priority' => $m->priority,
                 'confidence' => $confidence,
                 'accepted_count' => $accepted,

@@ -30,6 +30,7 @@ class HsSuggestionAttributionTest extends TestCase
         $code = '9999.9999';
         $shared = HsCodeMapping::create([
             'hs_code' => $code, 'label' => 'Shared reference fixture',
+            'notes' => 'Shared taxonomy guidance',
             'sale_type' => 'Fixture base', 'tax_rate' => 0, 'buyer_type' => null,
             'is_active' => true, 'priority' => 1, 'sro_applicable' => false,
             'serial_number_applicable' => false, 'mrp_required' => false,
@@ -54,10 +55,13 @@ class HsSuggestionAttributionTest extends TestCase
                 'buyer_type' => 'registered', 'tax_rate' => 0,
                 'is_active' => true, 'created_by' => $writer->id,
             ])->sole();
+            $this->assertSame('Company Custom: '.$writer->company->name, $variant->label);
+            $this->assertStringContainsString('Company ID: '.$writer->company_id.',', $variant->notes);
             $variantIds[] = (int) $variant->id;
         }
         $this->assertCount(3, array_unique([(int) $shared->id, ...$variantIds]));
         $this->assertSame(2, HsCodeMapping::whereIn('id', $variantIds)->where('is_active', true)->count());
+        $stored = HsCodeMapping::whereIn('id', $variantIds)->orderBy('id')->get(['label', 'notes'])->toArray();
         $leaks = [];
         foreach ($actors as $i => $reader) {
             $other = $actors[1 - $i]->company;
@@ -69,11 +73,22 @@ class HsSuggestionAttributionTest extends TestCase
                 $this->assertSame($reader->company_id, app('currentCompanyId'));
                 $rows = collect($result->json('mappings'));
                 $this->assertSame('Shared reference fixture', $rows->firstWhere('id', $shared->id)['label'] ?? null);
+                $this->assertSame('Shared taxonomy guidance', $rows->firstWhere('id', $shared->id)['notes'] ?? null);
                 if ($query !== '?buyer_type=unregistered') {
+                    foreach ($variantIds as $index => $variantId) {
+                        $suggestion = $rows->firstWhere('id', $variantId);
+                        $this->assertNotNull($suggestion);
+                        $this->assertSame('Fixture variant '.$index, $suggestion['sale_type']);
+                        $this->assertSame('registered', $suggestion['buyer_type']);
+                        $this->assertSame('Company Custom', $suggestion['label']);
+                        $this->assertArrayHasKey('notes', $suggestion);
+                        $this->assertNull($suggestion['notes']);
+                    }
                     $this->assertContains($variantIds[$i], $rows->pluck('id')->map(fn ($id) => (int) $id)->all());
                 }
                 if ($query === '?buyer_type=unregistered') {
                     $this->assertFalse($rows->contains('buyer_type', 'registered'));
+                    $this->assertSame([], array_values(array_intersect($variantIds, $rows->pluck('id')->all())));
                 }
                 foreach ($rows as $row) {
                     foreach ($row as $field => $value) {
@@ -85,6 +100,7 @@ class HsSuggestionAttributionTest extends TestCase
                 }
             }
         }
+        $this->assertSame($stored, HsCodeMapping::whereIn('id', $variantIds)->orderBy('id')->get(['label', 'notes'])->toArray());
         $this->assertSame([], $leaks, 'Foreign company attribution in suggestions');
     }
 }

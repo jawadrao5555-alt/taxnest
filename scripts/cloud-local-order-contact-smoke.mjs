@@ -91,6 +91,9 @@ async function run(panel, width, locale) {
     };
     const enter = suffix => input('phone').fill('030000000' + suffix);
     await open();
+    const keyChecks = await input('phone').evaluate(node => ['F5', 's', 'c', 'Tab'].map(key =>
+        node.dispatchEvent(new KeyboardEvent('keydown', {key, ctrlKey:key.length === 1, bubbles:true, cancelable:true}))));
+    assert.deepEqual(keyChecks,[false,false,true,true]);
     await enter('58');
     await button('use').waitFor();
     assert.ok(await button('create').isHidden() && await button('update').isHidden());

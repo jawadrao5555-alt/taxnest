@@ -7736,7 +7736,7 @@ function restaurantPos() {
             if (!c?.id || !window.TNPosPhone.matches(c.phone, this.customerSearch) ||
                 !window.TNPosPhone.canSwitch(this, c)) return;
             if (c.id !== this.selectedCustomer?.id) this.customerNtn = '';
-            this.pendingAddrRestore = null;
+            this.pendingAddrRestore = window.TNPosPhone.retainedAddress(this, c);
             this.selectedCustomer = c;
             this.customerStats = this.customerLookupResult.stats;
             this.customerPhoneQuery = c.name + (c.phone ? " · " + c.phone : "");
@@ -7872,7 +7872,7 @@ function restaurantPos() {
             if (!confirmed && !window.TNPosPhone.canSwitch(this, c)) return;
             if (confirmed && window.TNPosPhone.snapshotConflict(this, c)) return;
             if (c.id !== this.selectedCustomer?.id) this.customerNtn = '';
-            this.pendingAddrRestore = null;
+            this.pendingAddrRestore = window.TNPosPhone.retainedAddress(this, c);
             this.selectedCustomer = { ...c };
             const selected = this.selectedCustomer, lookupPhone = c.phone;
             this.customerStats = null;
@@ -8018,7 +8018,7 @@ function restaurantPos() {
                 !window.TNPosPhone.matches(cr.phone, this.customerPhoneQuery)) return false;
             if (!window.TNPosPhone.canSwitch(this, cr)) return false;
             if (cr.id !== this.selectedCustomer?.id) this.customerNtn = '';
-            this.pendingAddrRestore = null;
+            this.pendingAddrRestore = window.TNPosPhone.retainedAddress(this, cr);
             this.selectedCustomer = { id: cr.id, name: cr.name, phone: cr.phone, address: cr.address };
             this.customerStats = cr.stats || null;
             this.customerPhoneQuery = cr.name + (cr.phone ? ' · ' + cr.phone : '');
@@ -8119,11 +8119,12 @@ function restaurantPos() {
                     if (data.existing && (!customer || !name || name !== data.customer.name) &&
                         !window.confirm(window.TXT.customer_found_prefix + data.customer.name + ' · ' + data.customer.phone + '\n' + (address || data.customer.address || '') + '\n' + this.replaceCustomerText)) return;
                     this._callerCustomerDraft = null;
+                    const destination = address || window.TNPosPhone.retainedAddress(this, data.customer) || '';
                     this.customerNtn = '';
                     this.selectedCustomer = { id: data.customer.id, name: data.customer.name, phone: data.customer.phone, address: data.customer.address };
                     this.pendingAddrRestore = null;
                     this._typedAddressCustomer = this.selectedCustomer;
-                    this.selectedDeliveryAddress = address;
+                    this.selectedDeliveryAddress = destination;
                     this.customerStats = { total_orders: 0, total_spent: 0, is_frequent: false, last_order_date: null };
                     this.customerPhoneQuery = data.customer.name + (data.customer.phone ? ' · ' + data.customer.phone : '');
                     if (this.guidedFlow) this.flowStep = 'items';
@@ -8141,6 +8142,10 @@ function restaurantPos() {
         },
 
         clearCustomerInput() {
+            if (window.TNPosPhone.contactLocked(this)) {
+                this.showToast(window.TXT.customer_contact_changed, 'error');
+                return false;
+            }
             this._callerCustomerDraft = null;
             this.customerPhoneQuery = '';
             this.customerPhoneResults = [];
@@ -9970,10 +9975,11 @@ function restaurantPos() {
                     if (data.existing && (!customer || !name || name !== cust.name) &&
                         !window.confirm(window.TXT.customer_found_prefix + cust.name + ' · ' + cust.phone + '\n' + (address || cust.address || '') + '\n' + this.replaceCustomerText)) return;
                     if (!data.existing) this.allCustomers.push(cust);
+                    const destination = address || window.TNPosPhone.retainedAddress(this, cust) || '';
                     this.selectedCustomer = { ...cust }; this.showQuickAdd = false;
                     this.pendingAddrRestore = null;
                     this._typedAddressCustomer = this.selectedCustomer;
-                    this.selectedDeliveryAddress = address;
+                    this.selectedDeliveryAddress = destination;
                     this.customerPhoneQuery = cust.phone || cust.name;
                     window.TNPosPhone.clearPicker(this);
                     this.customerNtn = '';

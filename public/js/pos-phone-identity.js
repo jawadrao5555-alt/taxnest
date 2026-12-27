@@ -21,9 +21,15 @@
         // A Local Core draft reserves a key before a Hold has ever been sent.
         // Never release an uncertain write, or discard its key to permit a change.
         contactLocked(ui) {
-            return !!(ui.submitting || ui.payingHeldOrderId ||
+            return !!(ui.submitting || ui.payingHeldOrderId || ui.incomingEditBusy ||
                 (ui.holdAttemptUuid && ui.holdAttemptUuid !== ui._editableHoldKey) ||
                 (ui.payAttemptUuid && ui.payAttemptUuid !== ui._editablePayKey));
+        },
+        // A deliberate delivery destination belongs to the order. Re-selecting the
+        // same profile must not replace it with the first address in the address book.
+        retainedAddress(ui, row) {
+            return row?.id && String(row.id) === String(ui.selectedCustomer?.id)
+                ? ui.selectedDeliveryAddress || null : null;
         },
         savedProfile(ui, row) {
             const original = ui._savedOrderContact;

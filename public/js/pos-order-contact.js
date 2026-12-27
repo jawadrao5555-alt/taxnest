@@ -51,7 +51,17 @@
             field('manage').hidden = true;
             for (const key of ['update', 'create', 'once', 'retry']) action(key).hidden = true;
         }
+        function guardShortcut(event) {
+            // F5 normally means Hold at the counter. Keep it from reloading the page,
+            // even when a save has temporarily disabled every focusable control.
+            if (dialog.open && (/^F\d+$/.test(event.key) ||
+                ((event.ctrlKey || event.metaKey) && /^[serp]$/i.test(event.key)))) {
+                event.preventDefault();
+                event.stopPropagation();
+            }
+        }
         function close() {
+            root.removeEventListener('keydown', guardShortcut, true);
             invalidate();
             dialog.close();
             dialog.oncancel = dialog.onkeydown = tel.oninput = address.oninput = name.oninput = null;
@@ -82,8 +92,8 @@
         }
         function addressFor(row) {
             if (!delivery) return '';
-            if ((addressTouched && address.value.trim()) || (row?.id && row.id === original.id) || (!row?.id && same())) {
-                return address.value.trim() || (row?.id ? row.address || '' : '');
+            if ((addressTouched && address.value.trim()) || (row?.id && (row.id === original.id || row.id === previous.id)) || (!row?.id && same())) {
+                return address.value.trim() || phone.retainedAddress(ui, row) || (row?.id ? row.address || '' : '');
             }
             return row?.address || '';
         }
@@ -266,6 +276,7 @@
         tel.oninput = check;
         busy(false);
         dialog.showModal();
+        root.addEventListener('keydown', guardShortcut, true);
         check();
         tel.focus();
         tel.select();

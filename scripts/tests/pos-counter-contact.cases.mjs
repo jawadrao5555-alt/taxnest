@@ -14,17 +14,22 @@ const rejected = status => ({
         errors: { customer_phone: ['The selected customer changed.'] } }),
 });
 
+function extractMethods(template, methods) {
+    return methods.map(name => {
+        const start = template.search(new RegExp('^        (?:async |get )?' + name + '\\(', 'm'));
+        const end = template.indexOf('\n        },', start);
+        assert.ok(start >= 0 && end > start, name);
+        return template.slice(start, end + 11).replace(/\{\{[^\n]*?\}\}/g, '/fixture');
+    }).join('\n');
+}
+
 // Execute the real draft, hold and phone-selection methods. Only the desktop
 // bridge, network, clock-independent UI events and confirmation are simulated.
 function counter(fetch) {
     const methods = ['_saveCounterDraft', '_retireCounterDraft', 'recoverCounterDraft',
-        'orderCustomerName', 'orderCustomerPhone', 'holdOrder', 'selectCustomerFromPhone'];
-    const source = methods.map(name => {
-        const start = sale.search(new RegExp('^        (?:async |get )?' + name + '\\(', 'm'));
-        const end = sale.indexOf('\n        },', start);
-        assert.ok(start >= 0 && end > start, name);
-        return sale.slice(start, end + 11).replace(/\{\{[^\n]*?\}\}/g, '/fixture');
-    }).join('\n');
+        'orderCustomerName', 'orderCustomerPhone', 'holdOrder', 'selectCustomerFromPhone',
+        'cartEditFingerprint', 'recalledCartDirty', 'incomingBillContact', 'incomingContactDirty', 'canSaveRecalledEdits'];
+    const source = extractMethods(sale, methods);
     const window = { TXT: {}, confirm: () => true, nestposDesktop: { localCore: { draft() {} } } };
     const requests = [];
     const context = vm.createContext({ window, fetch: (url, options) => {
@@ -165,4 +170,74 @@ test('PRA permission to edit is scoped to each attempt and never overrides in-fl
     ui.payAttemptUuid = 'p1';
     ui.holdAttemptUuid = 'h2';
     assert.equal(locked(), true);
+});
+
+for (const panel of ['pos', 'fbr-pos']) {
+    test(panel + ' direct customer clear leaves contact, destination and charges intact while locked', () => {
+        const names = ['clearCustomerInput'];
+        if (panel === 'pos') names.push('clearAttachedCustomer');
+        const methods = extractMethods(read('resources/views/' + panel + '/universal.blade.php'), names);
+        const context = vm.createContext({ window: { TXT: {} } });
+        vm.runInContext(identity, context);
+        const ui = vm.runInContext('({' + methods + '})', context);
+        const locks = [{ submitting: true }];
+        if (panel === 'pos') locks.push({ holdAttemptUuid: 'pending-hold' }, { payAttemptUuid: 'pending-sale' });
+        for (const lock of locks) {
+            Object.assign(ui, {
+                submitting: false, holdAttemptUuid: null, payAttemptUuid: null, ...lock,
+                selectedCustomer: original, customerPhoneQuery: original.phone, customerNtn: 'Test NTN',
+                selectedDeliveryAddress: 'Order destination', $refs: {}, showToast() {},
+                removeDeliveryCharge() { assert.fail('direct clear must not remove the delivery fee'); },
+            });
+            for (const method of names) {
+                ui[method]();
+                assert.equal(ui.selectedCustomer, original);
+                assert.equal(ui.customerPhoneQuery, original.phone);
+                assert.equal(ui.customerNtn, 'Test NTN');
+                assert.equal(ui.selectedDeliveryAddress, 'Order destination');
+            }
+        }
+        Object.assign(ui, { submitting: false, holdAttemptUuid: null, payAttemptUuid: null });
+        ui.clearCustomerInput();
+        assert.equal(ui.selectedCustomer, null);
+        assert.equal(ui.selectedDeliveryAddress, '');
+    });
+}
+
+test('PRA switching tables detects a contact-only change on a recalled cashier Hold', () => {
+    const { ui } = counter();
+    ui.recalledOrderId = 21;
+    ui._recallCartBaseline = ui.cartEditFingerprint();
+    assert.equal(ui.recalledCartDirty(), false);
+    ui.customerStats = { total_orders: 6 };
+    ui.customerAddresses = [{ address: 'Another saved address' }];
+    assert.equal(ui.recalledCartDirty(), false, 'background enrichment is not an edit');
+    for (const [key, value] of [['id', 8], ['phone', corrected.phone], ['name', 'Changed name']]) {
+        ui.selectedCustomer = { ...original, [key]: value };
+        assert.equal(ui.recalledCartDirty(), true, 'dirty on changed ' + key);
+    }
+    ui.selectedCustomer = { ...original };
+    assert.equal(ui.recalledCartDirty(), false);
+    ui.selectedDeliveryAddress = 'Second gate';
+    assert.equal(ui.recalledCartDirty(), true);
+    ui.selectedDeliveryAddress = 'First gate';
+    assert.equal(ui.recalledCartDirty(), false);
+    ui.selectedCustomer = null;
+    assert.equal(ui.recalledCartDirty(), true);
+});
+
+test('PRA an incoming waiter item edit does not treat a billing contact as an item change', () => {
+    const { ui } = counter();
+    ui.incomingOrderId = 32;
+    ui._incomingContactBaseline = ui.incomingBillContact;
+    assert.equal(ui.incomingContactDirty, false);
+    assert.equal(ui.canSaveRecalledEdits(), true);
+    ui._recallCartBaseline = ui.cartEditFingerprint();
+    ui.selectedCustomer = corrected;
+    ui.selectedDeliveryAddress = 'Billing destination';
+    assert.equal(ui.incomingContactDirty, true);
+    assert.equal(ui.canSaveRecalledEdits(), false, 'saving items alone would discard the contact');
+    assert.equal(ui.recalledCartDirty(), false);
+    ui.cart[0].quantity++;
+    assert.equal(ui.recalledCartDirty(), true);
 });

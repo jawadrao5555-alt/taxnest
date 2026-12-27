@@ -21,6 +21,7 @@ return [
     'failed' => 'Latest detail confirm nahi hui. Save se pehle dobara check karein.',
     'changed' => 'Order ya customer badal gaya. Band kar ke dobara kholein.',
     'snapshot' => 'Is saved order ka asal contact mehfooz hai. Doosra customer chunain ya jahan mumkin ho sirf is order ka contact use karein.',
+    'waiter' => 'Waiter ke order par customer ki tabdeeli payment par lage gi. Kitchen ko bhejnay se sirf items save hotay hain.',
     'locked' => 'Pehle pending payment ya hold mukammal karein.',
     'update' => 'Customer update karein',
     'correct' => 'Isi customer ka number badlein aur history barqarar rakhein?',

@@ -16,9 +16,10 @@ function pickerMethods(panel) {
     const methods = [
         'phoneDigits', 'isPhoneLike', 'filteredCustomers', 'onCustomerPhoneSearch',
         'lookupCustomerByPhone', 'pickerServerSearch', 'selectLookedUpCustomer',
-        'selectCustomerWithStats', 'addQuickCustomer', 'cancelQuickAdd',
+        'selectCustomerWithStats', 'selectCustomerFromPhone', 'loadCustomerAddresses',
+        'addQuickCustomer', 'cancelQuickAdd',
     ];
-    if (panel === 'pos') methods.push('_selectQuickCustomer');
+    if (panel === 'pos') methods.push('_selectQuickCustomer', 'callerBillFrom', 'callerNumberOf');
     return methods.map(name => {
         const start = source.search(new RegExp('^        (?:async |get )?' + name + '\\(', 'm'));
         assert.ok(start >= 0, name);
@@ -27,13 +28,14 @@ function pickerMethods(panel) {
     }).join('\n');
 }
 
-function fixture(code, { approve = true, fetch = async () => response(match) } = {}) {
+function fixture(code, { approve = true, fetch = async () => response(match), deliveryPanel } = {}) {
     const prompts = [];
     const confirm = text => { prompts.push(text); return typeof approve === 'function' ? approve(text) : approve; };
     // Hold the debounce until the cashier has had a chance to select an old result.
     const timers = new Set();
+    const document = { getElementById: () => null };
     const context = vm.createContext({
-        window: { TXT: { replace_order_customer: 'Replace customer?' }, confirm }, confirm, fetch,
+        window: { TXT: { replace_order_customer: 'Replace customer?' }, confirm, document }, confirm, fetch, document,
         setTimeout(fn) { timers.add(fn); return fn; },
         clearTimeout(fn) { timers.delete(fn); },
     });
@@ -46,8 +48,30 @@ function fixture(code, { approve = true, fetch = async () => response(match) } =
         customersBakedPartial: true, allCustomers: [first], customerLookupResult: null, pickerRevision: 0,
         pickerServerResults: null, showQuickAdd: false, quickCustomerName: '',
         quickCustomerPhone: '', quickCustomerAddress: '', fetchWithTimeout: fetch,
-        showToast() {}, hasDeliveryPortion: () => true, loadCustomerAddresses() {},
+        showToast() {}, hasDeliveryPortion: () => true, _fetchWithTimeout: fetch, $refs: {}, $nextTick() {},
     });
+    // Other tests control their own fetch sequence. Address cases use the actual
+    // loader and FBR's deferred watcher so they include a late address-book reply.
+    if (!deliveryPanel) ui.loadCustomerAddresses = () => {};
+    if (deliveryPanel === 'fbr-pos') {
+        const html = read('resources/views/fbr-pos/universal.blade.php');
+        const start = html.indexOf("this.$watch('selectedCustomer',");
+        assert.ok(start >= 0);
+        const watch = html.slice(start, html.indexOf('\n            });', start) + 16);
+        ui._addressOwner = ui.selectedCustomer;
+        ui.$watch = (key, callback) => {
+            let value = ui[key];
+            Object.defineProperty(ui, key, {
+                get: () => value,
+                set(next) {
+                    const previous = value;
+                    value = next;
+                    if (previous !== next) queueMicrotask(() => callback(next, previous));
+                },
+            });
+        };
+        vm.runInContext('(function () { ' + watch + ' })', context).call(ui);
+    }
     function quickAdd(name = 'New entry') {
         Object.assign(ui, { showQuickAdd: true, quickCustomerName: name,
             quickCustomerPhone: other.phone, quickCustomerAddress: 'Order gate' });
@@ -120,17 +144,34 @@ for (const panel of ['pos', 'fbr-pos']) {
         assert.equal(ui.showCustomerPicker, false);
     });
 
-    test(panel + ' selecting the active profile again needs no replacement confirmation', async () => {
-        const { ui, prompts } = fixture(code, {
-            approve: false, fetch: async () => response({ found: true, customer: first, stats }),
+    for (const path of ['exact match', 'list row', 'inline phone']) {
+        test(panel + ' reselecting the active profile via ' + path + ' preserves the confirmed order address', async () => {
+            const { ui, prompts } = fixture(code, {
+                deliveryPanel: panel, approve: false,
+                fetch: async url => url.includes('customer-addresses')
+                    ? response({ addresses: [{ id: 0, address: first.address }] })
+                    : response({ found: true, customer: { ...first }, stats }),
+            });
+            ui.customerSearch = first.phone;
+            if (path === 'exact match') {
+                await ui.lookupCustomerByPhone(first.phone);
+                await ui.selectLookedUpCustomer();
+            } else if (path === 'list row') {
+                await ui.selectCustomerWithStats({ ...first });
+            } else {
+                ui.showCustomerPicker = false;
+                ui.customerPhoneDropdown = true;
+                ui.selectCustomerFromPhone({ ...first });
+                assert.equal(ui.customerPhoneDropdown, false);
+            }
+            await new Promise(setImmediate);
+            assert.equal(prompts.length, 0);
+            assert.equal(ui.selectedCustomer.id, first.id);
+            assert.equal(ui.selectedCustomer.address, 'First lane');
+            assert.equal(ui.selectedDeliveryAddress, 'Original gate');
+            assert.equal(ui.showCustomerPicker, false);
         });
-        ui.customerSearch = first.phone;
-        await ui.lookupCustomerByPhone(first.phone);
-        await ui.selectLookedUpCustomer();
-        assert.equal(prompts.length, 0);
-        assert.equal(ui.selectedCustomer.id, first.id);
-        assert.equal(ui.showCustomerPicker, false);
-    });
+    }
 
     test(panel + ' an unresolved hold or payment keeps the original contact without creating a customer', async () => {
         for (const key of ['holdAttemptUuid', 'payAttemptUuid']) {
@@ -259,3 +300,24 @@ for (const panel of ['pos', 'fbr-pos']) {
         }
     });
 }
+
+test('PRA delayed Caller ID lookup cannot change the contact or address during Hold', async () => {
+    let reply;
+    const { ui } = fixture(pickerMethods('pos'), {
+        deliveryPanel: 'pos',
+        fetch: url => url.includes('customer-lookup')
+            ? new Promise(resolve => { reply = resolve; })
+            : response({ addresses: [{ id: 0, address: other.address }] }),
+    });
+    Object.assign(ui, { selectedCustomer: null, selectedDeliveryAddress: '', showCustomerPicker: false });
+    assert.equal(ui.callerBillFrom({ phone: other.phone }), true);
+    const contact = ui.selectedCustomer;
+    assert.equal(contact.id, null);
+    ui.submitting = true;
+    ui.holdAttemptUuid = 'hold-in-flight';
+    reply(response(match));
+    await new Promise(setImmediate);
+    assert.equal(ui.selectedCustomer, contact);
+    assert.equal(ui.selectedDeliveryAddress, '');
+    assert.equal(ui.customerStats, null);
+});

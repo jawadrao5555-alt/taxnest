@@ -1939,6 +1939,7 @@ window.addEventListener('popstate', function() {
                          tax module (taxRules/pricing mode), no second 8%/16% choice popup.
                          The PAY (F8) button below keeps the Pay modal (method choice + note).
                          Failures surface via showToast (modal-independent). --}}
+                    <p x-show="incomingContactDirty" x-cloak class="mb-2 text-xs font-semibold text-amber-800 dark:text-amber-300">{{ __('pos-contact.waiter') }}</p>
                     <div x-show="incomingOrderId" x-cloak class="grid grid-cols-2 gap-2 mb-2">
                         <button type="button" @click="saveIncomingOrder()" data-video="order-edit-save" :disabled="submitting || incomingEditBusy"
                             class="py-2 rounded-xl bg-amber-500 hover:bg-amber-600 text-white text-xs font-extrabold disabled:opacity-40">
@@ -5863,6 +5864,7 @@ function restaurantPos() {
         // Task 1028: recall/claim ke waqt cart ka fingerprint snapshot — switch
         // se pehle compare hota hai (dirty = explicit choice, kabhi silent reset nahi).
         _recallCartBaseline: null,
+        _incomingContactBaseline: null,
         toast: { show: false, message: '', type: 'success' },
         lastHoldTime: 0,
         lastPayTime: 0,
@@ -9273,11 +9275,15 @@ function restaurantPos() {
         // Recall/claim par cart ka lightweight fingerprint snapshot hota hai
         // (_recallCartBaseline); doosre table par switch se pehle compare — item
         // add/remove, qty, unit price, per-item notes/discount, kitchen notes,
-        // priority aur bill-level discount sab pakre jate hain. SIRF wohi fields
-        // jo recall/claim SYNC set karta hai — customer/delivery-address nahi
-        // (unke async loaders bina-tabdeeli recall par false-positive bana dete).
+        // priority aur bill-level discount sab pakre jate hain.
+        // A recalled Hold pins its delivery snapshot synchronously. Ignore stats
+        // and the address book, which are enriched after recall. Waiter edits
+        // only persist items, so keep their payment contact separate.
         cartEditFingerprint() {
+            const c = this.selectedCustomer;
             return JSON.stringify({
+                contact: this.recalledOrderId && !this.incomingOrderId
+                    ? [c?.id || null, c?.name || '', c?.phone || '', this.selectedDeliveryAddress || ''] : undefined,
                 items: this.cart.map(i => [i.item_id ?? null, i.item_type || '', i.item_name || '', Number(i.quantity) || 0, Number(i.unit_price) || 0, i.special_notes || '', i.fulfillment || '', i.line_uid || i.cart_uid || '', !!i.is_tax_exempt, i.item_discount_type || 'percentage', Number(i.item_discount_value) || 0, !!i.skip_kitchen]),
                 notes: this.kitchenNotes || '',
                 priority: !!this.priorityOrder,
@@ -9321,6 +9327,14 @@ function restaurantPos() {
             this._confirmedRecalledAdditions = approvalKey;
             return true;
         },
+        get incomingBillContact() {
+            const c = this.selectedCustomer;
+            return JSON.stringify([this.incomingOrderId, c?.id || null, c?.name || '', c?.phone || '', this.selectedDeliveryAddress || '']);
+        },
+        get incomingContactDirty() {
+            return !!(this.incomingOrderId && this._incomingContactBaseline &&
+                this.incomingBillContact !== this._incomingContactBaseline);
+        },
         recalledCartDirty() {
             if (!(this.recalledOrderId || this.incomingOrderId)) return false;
             // Snapshot hi na ho (purane path se aaya state) → pichhle task (1027)
@@ -9336,7 +9350,7 @@ function restaurantPos() {
         // se jata hai jo recalled restaurant order ko settle NAHI karta — parked
         // order latak kar roz day-close block karega. Pehle wo settlement banao.
         canSaveRecalledEdits() {
-            if (this.incomingOrderId) return this.cart.length > 0 && !this.hasDealItems();
+            if (this.incomingOrderId) return !this.incomingContactDirty && this.cart.length > 0 && !this.hasDealItems();
             return !!this.recalledOrderId && !this.editingBillId
                 && !this.holdBlockedByManual() && !this.hasDealItems()
                 && !(this.tableBoardEnabled && this.orderType === 'dine_in' && !this.selectedTable);
@@ -9380,6 +9394,7 @@ function restaurantPos() {
             // ki UNSAVED tabdeeli jati hai (clearCart), phir switch.
             if (p.kind === 'recall') {
                 if (action === 'save') {
+                    if (this.incomingContactDirty) return;
                     const held = await this.holdOrder({ stayOnScreen: true });
                     // Save fail (network/422): cart + tabdeeli barqarar — cashier
                     // dobara try kar sakta hai; switch cancel ho jata hai.
@@ -10071,7 +10086,7 @@ function restaurantPos() {
                 // explicit choice (save-first / discard / cancel, tableSwitchPrompt
                 // pattern). Bina tabdeeli wala recall pichhle task jaisa seedha
                 // reset+switch hi rehta hai (koi extra prompt nahi).
-                if (!(opts && opts.skipSwitchPrompt) && this.recalledCartDirty()) {
+                if (!(opts && opts.skipSwitchPrompt) && (this.incomingContactDirty || this.recalledCartDirty())) {
                     this.openTableSwitchPrompt({ kind: 'recall', table, canSave: this.canSaveRecalledEdits(), incoming: !!this.incomingOrderId });
                     return;
                 }
@@ -11272,10 +11287,11 @@ function restaurantPos() {
             if (!c?.id || !window.TNPosPhone.matches(c.phone, this.customerSearch) ||
                 !window.TNPosPhone.canSwitch(this, c)) return;
 
+            const destination = window.TNPosPhone.retainedAddress(this, c);
             this.selectedCustomer = { ...c };
             this.customerAddresses = [];
-            this.selectedDeliveryAddress = '';
-            if (this.hasDeliveryPortion()) this.loadCustomerAddresses();
+            this.selectedDeliveryAddress = destination || '';
+            if (this.hasDeliveryPortion()) this.loadCustomerAddresses(destination);
             this.customerStats = this.customerLookupResult.stats;
             this.customerPhoneQuery = c.name + (c.phone ? " · " + c.phone : "");
             window.TNPosPhone.clearPicker(this);
@@ -11288,6 +11304,7 @@ function restaurantPos() {
             if (!confirmed && !window.TNPosPhone.canSwitch(this, c)) return;
             if (confirmed && window.TNPosPhone.snapshotConflict(this, c)) return;
 
+            orderAddress ??= window.TNPosPhone.retainedAddress(this, c);
             this.selectedCustomer = { ...c };
             this.customerAddresses = [];
             this.selectedDeliveryAddress = orderAddress || '';
@@ -11439,6 +11456,7 @@ function restaurantPos() {
             if (window.TNPosPhone.validContact(this.customerPhoneQuery) &&
                 !window.TNPosPhone.matches(cr.phone, this.customerPhoneQuery)) return false;
             if (!window.TNPosPhone.canSwitch(this, cr)) return false;
+            const destination = window.TNPosPhone.retainedAddress(this, cr);
             this.selectedCustomer = {
                 id: cr.id, name: cr.name, phone: cr.phone, address: cr.address,
                 _offlineCustomerUuid: cr._offlineCustomerUuid,
@@ -11448,7 +11466,7 @@ function restaurantPos() {
             this.customerPhoneDropdown = false;
             this.customerPhoneResults = [];
             // Item #1: on a Delivery order the address picker should be ready instantly.
-            if (this.hasDeliveryPortion()) this.loadCustomerAddresses();
+            if (this.hasDeliveryPortion()) this.loadCustomerAddresses(destination);
             else { this.customerAddresses = []; this.selectedDeliveryAddress = ''; }
             this.showToast(window.TXT.customer_prefix + cr.name + (cr.stats && cr.stats.is_frequent ? ' (VIP)' : ''), 'success');
             this.$nextTick(() => { this.$refs.searchInput?.focus(); });
@@ -11601,11 +11619,12 @@ function restaurantPos() {
                     if (data.existing && (!customer || !name || name !== data.customer.name) &&
                         !window.confirm(window.TXT.customer_found_prefix + data.customer.name + ' · ' + data.customer.phone + '\n' + (address || data.customer.address || '') + '\n' + this.replaceCustomerText)) return;
                     this._callerCustomerDraft = null;
+                    const destination = address || window.TNPosPhone.retainedAddress(this, data.customer) || '';
                     this.selectedCustomer = { id: data.customer.id, name: data.customer.name, phone: data.customer.phone, address: data.customer.address };
                     // The phone may resolve to an existing profile with a different default.
                     this.customerAddresses = [];
-                    this.selectedDeliveryAddress = address;
-                    if (this.hasDeliveryPortion()) this.loadCustomerAddresses(address || null);
+                    this.selectedDeliveryAddress = destination;
+                    if (this.hasDeliveryPortion()) this.loadCustomerAddresses(destination || null);
                     this.customerStats = { total_orders: 0, total_spent: 0, is_frequent: false, last_order_date: null };
                     this.customerPhoneQuery = data.customer.name + (data.customer.phone ? ' · ' + data.customer.phone : '');
                     if (this.guidedFlow) this.flowStep = 'items';
@@ -11631,12 +11650,16 @@ function restaurantPos() {
         // ko haath nahi lagta.
         clearAttachedCustomer() {
             const had = !!this.selectedCustomer;
-            this.clearCustomerInput();
+            if (this.clearCustomerInput() === false) return;
             this.removeDeliveryCharge();
             if (had) { this.showToast(window.TXT.customer_removed, 'info'); }
         },
 
         clearCustomerInput() {
+            if (window.TNPosPhone.contactLocked(this)) {
+                this.showToast(window.TXT.customer_contact_changed, 'error');
+                return false;
+            }
             this._callerCustomerDraft = null;
             this.customerPhoneQuery = '';
             this.customerPhoneResults = [];
@@ -13756,6 +13779,13 @@ function restaurantPos() {
             this.selectedCustomer = (o.customer_name || o.customer_phone)
                 ? { id: null, name: o.customer_name || 'Walk-in', phone: o.customer_phone || '' }
                 : null;
+            this.customerPhoneQuery = this.selectedCustomer?.phone || this.selectedCustomer?.name || '';
+            this.customerStats = null;
+            this.customerAddresses = [];
+            this.selectedDeliveryAddress = o.delivery_address || '';
+            this.showAddrNew = false;
+            this.newAddrText = this.newAddrLabel = '';
+            this._incomingContactBaseline = this.incomingBillContact;
             this.kitchenNotes = o.kitchen_notes || '';
             // Task 1028: claim ke foran baad ka fingerprint — table-switch par
             // edited claimed carts ko bhi explicit choice (discard/cancel) milti hai.
@@ -15576,6 +15606,9 @@ function restaurantPos() {
             else if (order.order_type) { this.orderType = order.order_type; }
             this.selectedCustomer = (order.customer_id || order.customer_phone || order.customer_name) ? { id: order.customer_id || null, name: order.customer_name || window.TXT.customer_word, phone: order.customer_phone || '' } : null;
             this.customerPhoneQuery = this.selectedCustomer ? (this.selectedCustomer.phone || this.selectedCustomer.name) : '';
+            this.customerStats = null;
+            this.customerAddresses = [];
+            this.selectedDeliveryAddress = '';
             // Task 183: restore the delivery-address snapshot. Same pin-then-merge
             // pattern as enterEditMode: the snapshot shows instantly; the saved
             // address book merges in behind it (loadCustomerAddresses resets the
@@ -15638,6 +15671,7 @@ function restaurantPos() {
             }
         },
         _selectQuickCustomer(cust, msg, tone, address = '') {
+            address ||= window.TNPosPhone.retainedAddress(this, cust) || '';
             this.selectedCustomer = { ...cust }; this.showQuickAdd = false;
             this.customerAddresses = [];
             this.selectedDeliveryAddress = address;
@@ -16103,7 +16137,8 @@ function restaurantPos() {
                 const addressChoice = this._deliveryAddressChoiceVersion;
                 if (!ev.match) {
                     void window.TNPosPhone.lookupCaller('/pos/restaurant/api/customer-lookup', phone).then(data => {
-                        if (data && this.selectedCustomer === selected) {
+                        if (data && this.selectedCustomer === selected && !window.TNPosPhone.contactLocked(this)
+                            && !window.document?.getElementById('tn-order-contact')?.open) {
                             // A late profile lookup must not reset an address edit in progress.
                             if (this.showAddrNew || this.$refs?.deliveryContactEditor?.open) return;
                             const snapshot = addressChoice === this._deliveryAddressChoiceVersion

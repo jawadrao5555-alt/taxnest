@@ -46,7 +46,7 @@
                     <thead class="bg-gray-50 dark:bg-gray-800 text-xs uppercase tracking-wider text-gray-500 dark:text-gray-400 sticky top-0">
                         <tr>
                             <th class="px-4 py-2 text-left w-10">
-                                <input type="checkbox" @change="toggleAll($event)" class="rounded border-gray-300">
+                                <input type="checkbox" data-claim-all x-init="$nextTick(() => syncAll($el.form))" @change="toggleAll($event)" class="rounded border-gray-300">
                             </th>
                             <th class="px-4 py-2 text-left">{{ __('pos.ph_col_medicine') }}</th>
                             <th class="px-4 py-2 text-left">{{ __('pos.ph_col_batch') }}</th>
@@ -59,7 +59,7 @@
                     <tbody class="divide-y divide-gray-100 dark:divide-gray-800">
                     @foreach($claimable as $b)
                         <tr>
-                            <td class="px-4 py-2"><input type="checkbox" name="batch_ids[]" value="{{ $b->id }}" class="ph-claim-box rounded border-gray-300"></td>
+                            <td class="px-4 py-2"><input type="checkbox" name="batch_ids[]" @change="syncAll($event.target.form)" value="{{ $b->id }}" class="ph-claim-box rounded border-gray-300"></td>
                             <td class="px-4 py-2">
                                 <div class="font-semibold text-gray-900 dark:text-white">{{ $b->product?->name ?? '—' }}</div>
                                 @if($b->product?->generic_name)<div class="text-xs text-gray-500">{{ $b->product->generic_name }} {{ $b->product->strength }}</div>@endif
@@ -154,7 +154,16 @@
 function pharmacyClaims() {
     return {
         toggleAll(e) {
-            document.querySelectorAll('.ph-claim-box').forEach(function (b) { b.checked = e.target.checked; });
+            const form = e.target.form;
+            form.querySelectorAll('.ph-claim-box').forEach(b => { b.checked = e.target.checked; });
+            this.syncAll(form);
+        },
+        syncAll(form) {
+            const master = form.querySelector('[data-claim-all]');
+            const rows = Array.from(form.querySelectorAll('.ph-claim-box'));
+            const selected = rows.filter(b => b.checked).length;
+            master.checked = selected > 0 && selected === rows.length;
+            master.indeterminate = selected > 0 && selected < rows.length;
         },
     };
 }

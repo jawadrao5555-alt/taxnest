@@ -14,6 +14,59 @@ const availableRooms = {rooms:[{id:'1',rate:4500,label:'Room 1'}]};
 const withAvailability = quote => (url, options) => String(url).startsWith('/available?')
     ? Promise.resolve(response(availableRooms)) : quote(url, options);
 const tick = () => new Promise(resolve => setImmediate(resolve));
+
+function guestInputs() {
+    const form = setup(() => assert.fail('Unexpected request')).hotelBookingForm({
+        customers: {9: {name: 'Saved', phone: 'saved-phone'}, 10: {name: 'No phone', phone: null}},
+        recentGuests: {7: {name: 'Recent', phone: 'recent-phone', cnic: 'synthetic-id'}, 8: {name: 'Other'}}
+    });
+    const refs = form.$refs = Object.fromEntries(['guest','phone','cnic','recentGuest','guestCustomer','payer'].map(key => [key, {value: ''}]));
+    refs.payer.value = '42';
+    const select = (key, handler) => value => {
+        refs[key].value = value;
+        form[handler]({target: refs[key]});
+        assert.equal(refs.payer.value, '42');
+    };
+    return {refs, recent: select('recentGuest', 'selectRecentGuest'), saved: select('guestCustomer', 'selectGuest')};
+}
+
+test('selecting a saved customer removes the previous recent guest identity', () => {
+    const {refs, recent, saved} = guestInputs();
+    recent('7');
+    assert.equal(refs.cnic.value, 'synthetic-id');
+    saved('9');
+    assert.deepEqual([refs.guest.value, refs.phone.value, refs.cnic.value, refs.recentGuest.value, refs.guestCustomer.value],
+        ['Saved', 'saved-phone', '', '', '9']);
+});
+test('selecting a recent guest cannot submit an earlier customer ID', () => {
+    const {refs, recent, saved} = guestInputs();
+    saved('9');
+    recent('7');
+    assert.deepEqual([refs.guestCustomer.value, refs.guest.value, refs.phone.value, refs.cnic.value],
+        ['', 'Recent', 'recent-phone', 'synthetic-id']);
+    recent('8');
+    assert.deepEqual([refs.phone.value, refs.cnic.value], ['', '']);
+});
+test('switching customers clears manually entered identity but placeholders leave edits alone', () => {
+    const {refs, saved, recent} = guestInputs();
+    saved('9');
+    refs.cnic.value = 'manual';
+    recent('');
+    assert.equal(refs.cnic.value, 'manual');
+    saved('10');
+    assert.deepEqual([refs.cnic.value, refs.phone.value], ['', '']);
+    refs.cnic.value = 'edited';
+    saved('');
+    assert.equal(refs.cnic.value, 'edited');
+});
+test('the shared booking form binds distinct guest selectors and an independent payer', () => {
+    const blade = readFileSync(new URL('../../resources/views/pos/hotel/_stay-form.blade.php', import.meta.url), 'utf8');
+    assert.match(blade, /<select x-ref="recentGuest" @change="selectRecentGuest\(\$event\)"/);
+    assert.match(blade, /<select x-ref="guestCustomer" @change="selectGuest\(\$event\)" name="guest_customer_id"/);
+    assert.ok(blade.includes('x-ref="cnic" name="guest_cnic"'));
+    assert.ok(blade.includes('<select name="payer_customer_id"'));
+});
+
 test('old quote response cannot replace a newer rate response', async () => {
     const pending = [];
     const form = setup(withAvailability(() => new Promise(resolve => pending.push(resolve)))).hotelBookingForm(config);

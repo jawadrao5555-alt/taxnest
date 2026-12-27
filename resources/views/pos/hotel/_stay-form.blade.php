@@ -68,7 +68,7 @@
             <summary class="cursor-pointer text-sm font-semibold text-gray-700 dark:text-gray-200">{{ __('pos.hotel_desk_more_guest') }}</summary>
             <div class="mt-3 grid grid-cols-1 sm:grid-cols-2 gap-4">
         <label class="sm:col-span-2 text-xs font-medium">{{ __('pos.hotel_returning_guest') }}
-            <select @change="selectRecentGuest($event)" class="block w-full mt-1 rounded-lg border-gray-300 dark:bg-gray-800 dark:text-white text-sm">
+            <select x-ref="recentGuest" @change="selectRecentGuest($event)" class="block w-full mt-1 rounded-lg border-gray-300 dark:bg-gray-800 dark:text-white text-sm">
                 <option value="">{{ __('pos.optional') }}</option>
                 @foreach($recentGuests as $guest)<option value="{{ $guest->id }}">{{ $guest->guest_name }} · {{ $guest->guest_phone }}</option>@endforeach
             </select>
@@ -84,7 +84,7 @@
             <div class="mt-3 grid sm:grid-cols-2 gap-4">
         <div>
             <label class="block text-xs font-medium mb-1">{{ __('pos.hotel_existing_customer') }}</label>
-            <select @change="selectGuest($event)" name="guest_customer_id" class="w-full rounded-lg border-gray-300 dark:bg-gray-800 dark:text-white text-sm">
+            <select x-ref="guestCustomer" @change="selectGuest($event)" name="guest_customer_id" class="w-full rounded-lg border-gray-300 dark:bg-gray-800 dark:text-white text-sm">
                 <option value="">{{ __('pos.optional') }}</option>
                 @foreach($customers as $c)
                 <option value="{{ $c->id }}" @selected(old('guest_customer_id') == $c->id)>{{ $c->name }} {{ $c->phone ? '(' . $c->phone . ')' : '' }}</option>

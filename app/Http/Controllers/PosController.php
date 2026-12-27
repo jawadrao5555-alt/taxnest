@@ -2852,13 +2852,14 @@ class PosController extends Controller
         // truth and finds EVERY customer. Deliberately NOT in the boot
         // fingerprint — new customers must never force a cached-screen reload.
         $custBakeCap = 500;
-        $customersTruncated = PosCustomer::where('company_id', $companyId)->count() > $custBakeCap;
+        $custBase = PosCustomerPhoneIdentity::selectableCustomers((int) $companyId);
+        $customersTruncated = (clone $custBase)->count() > $custBakeCap;
         $customers = $customersTruncated
-            ? PosCustomer::where('company_id', $companyId)
+            ? (clone $custBase)
                 ->orderByDesc('updated_at')->limit($custBakeCap)
                 ->get(['id', 'name', 'phone'])
                 ->sortBy('name', SORT_NATURAL | SORT_FLAG_CASE)->values()
-            : PosCustomer::where('company_id', $companyId)->orderBy('name')->get(['id', 'name', 'phone']);
+            : $custBase->orderBy('name')->get(['id', 'name', 'phone']);
         $taxRate = PosTaxRule::getRateForMethod('cash', $company);
         $taxRules = PosTaxRule::effectiveRules($company);
 
@@ -4809,7 +4810,7 @@ class PosController extends Controller
                 $savedCustomerId = $transaction->customer_id === null ? null : (int) $transaction->customer_id;
                 if ($requestedCustomerId !== $savedCustomerId) {
                     $selected = $requestedCustomerId === null ? null
-                        : PosCustomer::where('company_id', $companyId)->findOrFail($requestedCustomerId);
+                        : PosCustomerPhoneIdentity::selectableCustomers((int) $companyId)->findOrFail($requestedCustomerId);
                     $customerChange = [
                         'customer_id' => $selected?->id,
                         'customer_name' => $selected?->name,

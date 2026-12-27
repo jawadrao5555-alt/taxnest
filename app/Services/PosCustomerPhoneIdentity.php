@@ -38,7 +38,9 @@ final class PosCustomerPhoneIdentity
         }
 
         $customer = PosCustomer::where('company_id', $companyId)->find($customerId);
-        if (!$customer) {
+        // A picker can remain open while another counter disables the row.
+        // Preserve the existing rules for saved snapshots and queued receipts.
+        if (!$customer || ($queuedAt === null && !self::activeProfile($customer))) {
             throw ValidationException::withMessages(['customer_id' => __('pos.customer_contact_changed')]);
         }
 
@@ -217,12 +219,19 @@ final class PosCustomerPhoneIdentity
         return null;
     }
 
-    public static function phoneSuggestions(int $companyId, string $phone): \Illuminate\Database\Eloquent\Collection
+    /** Selectable rows only. Ownership checks must still include inactive profiles. */
+    public static function selectableCustomers(int $companyId)
     {
         $query = PosCustomer::where('company_id', $companyId);
         if (Schema::hasColumn('pos_customers', 'is_active')) {
             $query->where('is_active', true);
         }
+        return $query;
+    }
+
+    public static function phoneSuggestions(int $companyId, string $phone): \Illuminate\Database\Eloquent\Collection
+    {
+        $query = self::selectableCustomers($companyId);
         self::constrain($query, 'phone', $phone);
 
         return $query->limit(5)->get(['id', 'name', 'phone', 'address']);
@@ -233,7 +242,7 @@ final class PosCustomerPhoneIdentity
     {
         $digits = self::searchDigits($term);
         $fullPhone = $digits !== '' && PkPhone::normalize($term) !== null;
-        $query = PosCustomer::where('company_id', $companyId)->where('is_active', true);
+        $query = self::selectableCustomers($companyId);
         if ($fullPhone) {
             self::constrain($query, 'phone', $term, false);
         } else {

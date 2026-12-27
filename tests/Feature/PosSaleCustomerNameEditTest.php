@@ -522,6 +522,52 @@ class PosSaleCustomerNameEditTest extends TestCase
             ->assertOk()->assertJsonPath('customer.name', '03000000059');
     }
 
+    public function test_pra_sale_preload_and_search_exclude_inactive_rows_without_hiding_active_shared_owners(): void
+    {
+        $shop = $this->company('Active customer list');
+        $shop->update(['pra_reporting_enabled' => false, 'pos_setup_completed' => true]);
+        $plan = \App\Models\PricingPlan::create([
+            'name' => 'Synthetic POS plan', 'product_type' => 'pos', 'price' => 1, 'invoice_limit' => -1, 'is_trial' => false,
+        ]);
+        \App\Models\Subscription::create([
+            'company_id' => $shop->id, 'pricing_plan_id' => $plan->id, 'active' => true,
+            'start_date' => now()->subDay(), 'end_date' => now()->addMonth(),
+        ]);
+        $one = $this->customer($shop, 'First', '03000000058');
+        $two = $this->customer($shop, 'Second', '+92 300 0000058');
+        $this->customer($this->company('Other shop'), 'Foreign', '03000000058');
+        $deleted = $this->customer($shop, 'Deleted', '03000000058');
+        $deleted->delete();
+        $inactive = $this->customer($shop, 'Inactive', '03000000058');
+        $inactive->update(['is_active' => false]);
+        // The 500 row cap applies to selectable customers, not the entire CRM.
+        $rows = [];
+        for ($i = 0; $i < 500; $i++) {
+            $rows[] = ['company_id' => $shop->id, 'name' => 'Disabled '.$i,
+                'phone' => sprintf('0310%07d', $i), 'is_active' => false];
+        }
+        foreach (array_chunk($rows, 100) as $batch) {
+            PosCustomer::insert($batch);
+        }
+        $this->actingAs($this->user($shop, 'pos_admin'), 'pos')->get(route('pos.v2.invoice.create'))
+            ->assertOk()->assertViewHas('customersTruncated', false)
+            ->assertViewHas('customers', fn ($rows) => $rows->modelKeys() === [$one->id, $two->id]);
+        $this->getJson('/pos/restaurant/api/customer-search?q='.$one->phone)->assertOk()
+            ->assertJsonPath('ambiguous', true)->assertJsonCount(2, 'customers')
+            ->assertJsonPath('customers.0.id', $one->id)->assertJsonPath('customers.1.id', $two->id);
+        $this->getJson('/pos/restaurant/api/customer-lookup?phone='.$one->phone)->assertOk()
+            ->assertJsonPath('ambiguous', true)->assertJsonPath('found', false);
+        foreach ([$deleted, $inactive] as $unavailable) {
+            try {
+                \App\Services\PosCustomerPhoneIdentity::assertSelectionPhone($shop->id, $unavailable->id, $one->phone);
+                $this->fail('A stale customer selection was accepted');
+            } catch (\Illuminate\Validation\ValidationException $error) {
+                $this->assertArrayHasKey('customer_id', $error->errors());
+            }
+        }
+        \App\Services\PosCustomerPhoneIdentity::assertSelectionPhone($shop->id, $two->id, $one->phone);
+    }
+
     public function test_every_sale_screen_exposes_a_discoverable_name_edit_action(): void
     {
         $pra = file_get_contents(resource_path('views/pos/partials/sale-customer-box.blade.php'));

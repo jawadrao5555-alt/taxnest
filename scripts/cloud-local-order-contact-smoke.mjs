@@ -67,9 +67,14 @@ async function run(panel, width, locale) {
     const button = key => page.locator('[data-action="' + key + '"]');
     const input = key => page.locator('dialog [name="' + key + '"]');
     const state = () => page.evaluate(() => JSON.parse(JSON.stringify(Alpine.$data(document.querySelector('#sale')).selectedCustomer)));
-    const open = async () => {
+    const open = async (saved = false) => {
         await page.goto(base + '/');
         await page.waitForFunction(() => document.getElementById('sale')._x_dataStack);
+        if (saved) await page.evaluate(panel => {
+            const ui = Alpine.$data(document.getElementById('sale'));
+            ui._savedOrderContact = { ...ui.selectedCustomer };
+            ui[panel === 'pos' ? 'recalledOrderId' : 'activeDraftId'] = 45;
+        }, panel);
         await page.locator('[data-edit-customer-contact]').click();
         await page.locator('dialog[open]').waitFor();
     };
@@ -130,6 +135,21 @@ async function run(panel, width, locale) {
     await input('address').fill('Gate D');
     await button('once').click();
     assert.equal(await closed(null),'Gate D');
+    // A held order / parked draft must not display a corrected master contact
+    // while the saved bill will still use the phone captured when it was parked.
+    await open(true);
+    assert.ok(await button('update').isHidden());
+    await enter('53');
+    await button('create').waitFor();
+    assert.ok(await button('update').isHidden());
+    await enter('59');
+    await input('name').fill('New recipient');
+    await button('once').click();
+    assert.equal(await closed(null),'Gate A');
+    await page.locator('[data-edit-customer-contact]').click();
+    await input('name').fill('Another recipient');
+    await button('once').click();
+    assert.equal(await closed(null),'Gate A');
     assert.equal(writes.length,0);
     await open();
     await enter('55');

@@ -80,7 +80,7 @@ class RestaurantPosController extends Controller
             ->orderBy('created_at', 'desc')
             ->get();
 
-        $customers = PosCustomer::where('company_id', $companyId)->orderBy('name')->get();
+        $customers = \App\Services\PosCustomerPhoneIdentity::selectableCustomers((int) $companyId)->orderBy('name')->get();
 
         $taxRate = PosTaxRule::getRateForMethod('cash', $company);
         $taxRules = PosTaxRule::effectiveRules($company);

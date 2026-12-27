@@ -5199,6 +5199,8 @@ function restaurantPos() {
         showSearchDropdown: false,
         showCustomerPicker: false,
         pickerRevision: 0,
+        _savedOrderContact: null,
+        savedContactText: @js(__('pos-contact.snapshot')),
         replaceCustomerText: @js(__('pos-contact.replace')),
         customerSearch: '',
         customerLookupResult: null,
@@ -5791,6 +5793,8 @@ function restaurantPos() {
         // Unlike payAttemptUuid this is NOT shared with the billing pass-through
         // (which sends pay_uuid instead), so both guards are independent.
         holdAttemptUuid: null,
+        _editableHoldKey: null,
+        _editablePayKey: null,
         // Same idea for DIRECT held-order pays (held modal / table board): one
         // uuid per order id — a retry after a lost response replays the original
         // success (receipt data included) instead of a dead-end "already paid".
@@ -7348,7 +7352,10 @@ function restaurantPos() {
                 return;
             }
             // Allocate the actual Hold identity before the first draft write.
-            this.holdAttemptUuid ||= this._newOfflineUuid();
+            if (!this.holdAttemptUuid) {
+                this.holdAttemptUuid = this._newOfflineUuid();
+                this._editableHoldKey = this.holdAttemptUuid;
+            }
             this._draftId=this.holdAttemptUuid;
             return this._draftRequest('save',this._draftId,{kind:this.orderType,notes:this.kitchenNotes||'',
                 charge:charges[0]?.unit_price||0,collection:delivery?this.deliveryCollectionMode||null:null,
@@ -7402,6 +7409,7 @@ function restaurantPos() {
                 return;
             }
             this._draftId=this.holdAttemptUuid=id;
+            this._editableHoldKey=id;
             this.orderType=draft.kind;
             this.kitchenNotes=draft.notes;
             this.cart=rows.map(({i,product:p})=>({
@@ -11278,6 +11286,7 @@ function restaurantPos() {
             if (!confirmed && window.TNPosPhone.validContact(this.customerSearch) &&
                 !window.TNPosPhone.matches(c.phone, this.customerSearch)) return;
             if (!confirmed && !window.TNPosPhone.canSwitch(this, c)) return;
+            if (confirmed && window.TNPosPhone.snapshotConflict(this, c)) return;
 
             this.selectedCustomer = { ...c };
             this.customerAddresses = [];
@@ -11542,7 +11551,7 @@ function restaurantPos() {
         },
 
         async saveNewCustomer() {
-            if (this.savingCustomer || this.submitting || this.payAttemptUuid || this.holdAttemptUuid) return;
+            if (this.savingCustomer || window.TNPosPhone.contactLocked(this)) return;
             // Name is OPTIONAL (owner request, Jul 2026): phone is the real identifier —
             // blank name = backend stores the phone number as the display name.
             const name = this.newCustomerName.trim();
@@ -11575,7 +11584,7 @@ function restaurantPos() {
                 if (data.success) {
                     if (this.cart !== order || this.selectedCustomer !== customer || !current()
                         || (!this.showNewCustomerInline && !this.showNewCustomerModal)
-                        || this.submitting || this.payAttemptUuid || this.holdAttemptUuid
+                        || window.TNPosPhone.contactLocked(this)
                         || phone !== this.newCustomerPhone || address !== this.newCustomerAddress.trim()
                         || name !== this.newCustomerName.trim()) return;
                     if (draft && (!incoming || window.TNPosPhone.canonical(data.customer?.phone) !== incoming ||
@@ -11588,6 +11597,7 @@ function restaurantPos() {
                     if (!data.customer?.id || !window.TNPosPhone.matches(data.customer.phone, phone)) {
                         this.showToast(window.TXT.customer_contact_changed, 'error'); return;
                     }
+                    if (window.TNPosPhone.snapshotConflict(this, data.customer)) return;
                     if (data.existing && (!customer || !name || name !== data.customer.name) &&
                         !window.confirm(window.TXT.customer_found_prefix + data.customer.name + ' · ' + data.customer.phone + '\n' + (address || data.customer.address || '') + '\n' + this.replaceCustomerText)) return;
                     this._callerCustomerDraft = null;
@@ -11976,6 +11986,7 @@ function restaurantPos() {
             // exactly one ticket. Re-holds (recalled orders) keep the
             // cloud delta-KOT path — offline append is not designed yet.
             const kotDocument = (!this.recalledOrderId && this.silentKotPrint) ? this._localKotDocument(orderId, lines) : null;
+            this._editableHoldKey = null;
             const answer = await window.NestPosLocal.heldOrder.hold(orderId, snapshot, revision, kotDocument);
             if (!answer || !answer.success) return answer;
             if (kotDocument) void this.loadKotAttention();
@@ -12045,7 +12056,7 @@ function restaurantPos() {
             // Task 1001: mint once per hold attempt, reuse on every retry so a
             // lost-response retry returns the original order instead of creating
             // a twin. Cleared to null on success (below) / clearCart().
-            if (!this.holdAttemptUuid) this.holdAttemptUuid = this._newOfflineUuid();
+            if (!this.holdAttemptUuid) this._editableHoldKey = this.holdAttemptUuid = this._newOfflineUuid();
             const localAuthority = await this._counterAdmission('order.hold');
             if (localAuthority !== null) {
                 try {
@@ -12060,12 +12071,15 @@ function restaurantPos() {
                 } finally { this.submitting = false; }
             }
             let result = null;
+            const editableKey = this._editableHoldKey;
+            this._editableHoldKey = null;
             try {
                 const res = await fetch('{{ route("pos.restaurant.orders.hold") }}', {
                     method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': '{{ csrf_token() }}' },
                     body: JSON.stringify({ items: this.cart, order_type: this.orderType, table_id: this.selectedTable?.id || null, customer_id: this.selectedCustomer?.id || null, customer_name: this.orderCustomerName || null, customer_phone: this.orderCustomerPhone || null, kitchen_notes: this.kitchenNotes, priority: this.priorityOrder, recalled_order_id: this.recalledOrderId, discount_type: this.discountAmount > 0 ? this.discountType : null, discount_value: this.discountAmount > 0 ? this.discountValue : 0, discount_amount: this.discountAmount, delivery_collection_mode: this.deliveryCollectionMode || (this.orderType === 'delivery' ? 'rider' : 'counter'), delivery_address: this.hasDeliveryPortion() ? ((this.selectedDeliveryAddress || '').trim() || null) : null, hold_uuid: this.holdAttemptUuid }),
                 });
                 const data = await res.json();
+                if (res.status === 422 && !data.success && data.message) this._editableHoldKey = editableKey;
                 if (data.success) {
                     // KOT delta (owner, Jul 2026): an UPDATED order (recall → re-hold)
                     // must print ONLY the new/changed lines — kitchen already has the
@@ -12222,6 +12236,7 @@ function restaurantPos() {
             const eb = this.editingBillData;
             if (!eb || !eb.id) return;
             this.editingBillId = eb.id;
+            this._savedOrderContact = { id: eb.customer_id, name: eb.customer_name, phone: eb.customer_phone };
             this.editingBillNumber = eb.invoice_number || '';
             this.deliveryCollectionMode = eb.rider_collection_amount == null ? null : (Number(eb.rider_collection_amount) > 0 ? 'rider' : 'counter');
             this.cart = (eb.items || []).map(i => ({
@@ -12483,13 +12498,14 @@ function restaurantPos() {
             // Task 994: one idempotency uuid per SALE attempt — reused across
             // retries of this same cart so the server can dedupe a retry whose
             // first attempt succeeded but lost the response mid-flight.
-            if (!this.payAttemptUuid) this.payAttemptUuid = this._newOfflineUuid();
+            if (!this.payAttemptUuid) this._editablePayKey = this.payAttemptUuid = this._newOfflineUuid();
             try {
                 const localAuthority = await this._counterAdmission('order.settle');
                 if (localAuthority === false) { this.submitting = false; return; }
                 if (localAuthority && method === 'cash' && !provisional && !this.onlineFeeReview && !this.imsFee) {
                     try {
                         if (!await this._counterAdmission('order.hold')) return;
+                        this._editablePayKey = null;
                         const held = await this._counterHold();
                         if (!held) return;
                         this.payingHeldOrderId = held.order.id;
@@ -12515,10 +12531,12 @@ function restaurantPos() {
                     // stays gated client + server.
                     body: JSON.stringify({ items: this.cart, order_type: this.orderType, table_id: this.selectedTable?.id || null, customer_id: this.selectedCustomer?.id || null, customer_name: this.orderCustomerName || null, customer_phone: this.orderCustomerPhone || null, kitchen_notes: this.kitchenNotes, priority: this.priorityOrder, recalled_order_id: this.recalledOrderId, discount_type: this.discountAmount > 0 ? this.discountType : null, discount_value: this.discountAmount > 0 ? this.discountValue : 0, discount_amount: this.discountAmount, billing_flow: true, pay_uuid: this.payAttemptUuid, delivery_collection_mode: this.deliveryCollectionMode || (this.orderType === 'delivery' ? 'rider' : 'counter'), delivery_address: this.hasDeliveryPortion() ? ((this.selectedDeliveryAddress || '').trim() || null) : null }),
                 });
-                let holdRes;
+                let holdRes, editableKey = this._editablePayKey;
+                this._editablePayKey = null;
                 try {
                     holdRes = await holdRequest();
                 } catch (firstNetworkError) {
+                    editableKey = null;
                     // One automatic retry fixes brief Wi-Fi/proxy drops. The same
                     // pay_uuid rides both attempts, so a lost successful response
                     // replays the original bill instead of creating a duplicate.
@@ -12534,6 +12552,7 @@ function restaurantPos() {
                     // line, product not found) instead of a generic "Hold HTTP 400".
                     let holdErr = null;
                     try { holdErr = JSON.parse(bodyText); } catch (_) {}
+                    if (holdRes.status === 422 && holdErr?.message) this._editablePayKey = editableKey;
                     throw new Error((holdErr && holdErr.message) || ('Hold HTTP ' + holdRes.status + ' ' + holdRes.statusText));
                 }
                 const holdData = await holdRes.json();
@@ -12563,6 +12582,7 @@ function restaurantPos() {
                     // payAttemptUuid intentionally NOT cleared — the retry must ride
                     // the same uuid so the server can dedupe a lost-response success.
                     this.recalledOrderId = holdData.order.id;
+                    this._savedOrderContact = this.selectedCustomer ? { ...this.selectedCustomer } : null;
                     // Task 1028: cart is waqt bilkul wahi hai jo abhi hold hua —
                     // baseline yahin le lo taake BAAD ki edits hi dirty ginein.
                     this._recallCartBaseline = this.cartEditFingerprint();
@@ -12616,7 +12636,7 @@ function restaurantPos() {
             this.lastPayTime = now;
             this.submitting = true; this.stockError = '';
             const savedTotal = this.totalAmount;
-            if (!this.payAttemptUuid) this.payAttemptUuid = this._newOfflineUuid();
+            if (!this.payAttemptUuid) this._editablePayKey = this.payAttemptUuid = this._newOfflineUuid();
             try {
                 // storeInvoice expects: items[].{name, quantity, unit_price, type?, item_id?, is_tax_exempt?, _manual?}
                 // and discount_type/value/payment_method at top level.
@@ -12722,6 +12742,7 @@ function restaurantPos() {
                 if (localAuthority && method === 'cash' && !provisional && !payload.ims_fee_revision &&
                     !this.imsFee && !this.staffDiscount && !this.incomingOrderId) {
                     try {
+                        this._editablePayKey = null;
                         const saved = await this.acceptLocalCoreSale(payload, method, savedTotal, skipReceipt, true);
                         this.showPayModal = saved !== true;
                         if (!saved) this.showToast('Check the shop PC before retrying. This bill may require online checkout.', 'error');
@@ -12754,6 +12775,8 @@ function restaurantPos() {
                     this.submitting = false;
                     return;
                 }
+                const editablePayKey = this._editablePayKey;
+                this._editablePayKey = null;
                 if (!navigator.onLine) {
                     if (await this.queueOfflineBill(payload, method, savedTotal, skipReceipt) === false) {
                         this.submitting = false; this.showPayModal = true; return;
@@ -12819,6 +12842,9 @@ function restaurantPos() {
                 let data = null;
                 let rawBody = '';
                 try { rawBody = await res.text(); data = JSON.parse(rawBody); } catch(_) {}
+                if (res.status === 422 && !data?.success && data?.message && !recoveryKey && !this.staffDiscount) {
+                    this._editablePayKey = editablePayKey;
+                }
                 if (recoveryKey && ((res.ok && data?.success && data.transaction_id) ||
                     ([403, 422].includes(res.status) && data?.message))) {
                     this.forgetReviewedAttempt(recoveryKey, payload.offline_uuid);
@@ -15541,6 +15567,7 @@ function restaurantPos() {
             this.deliveryCollectionMode = order.delivery_collection_mode || null;
             this.kitchenNotes = order.kitchen_notes || '';
             this.recalledOrderId = order.id;
+            this._savedOrderContact = { id: order.customer_id, name: order.customer_name, phone: order.customer_phone };
             this.priorityOrder = order.priority || false;
             if (order.discount_type && parseFloat(order.discount_value) > 0) { this.discountType = order.discount_type; this.discountValue = parseFloat(order.discount_value) || 0; this.showDiscount = true; } else { this.discountType = 'percentage'; this.discountValue = 0; this.discountAmount = 0; this.showDiscount = false; }
             if (order.table) { this.selectedTable = { id: order.table.id, table_number: order.table.table_number }; this.orderType = 'dine_in'; }
@@ -15582,7 +15609,7 @@ function restaurantPos() {
             const order = this.cart, customer = this.selectedCustomer, revision = this.pickerRevision;
             const current = () => this.cart === order && this.selectedCustomer === customer && this.showQuickAdd
                 && this.showCustomerPicker && revision === this.pickerRevision
-                && !this.submitting && !this.payAttemptUuid && !this.holdAttemptUuid
+                && !window.TNPosPhone.contactLocked(this)
                 && this.quickCustomerName.trim() === name && this.quickCustomerPhone.trim() === phone && this.quickCustomerAddress.trim() === address;
             try {
                 const res = await this.fetchWithTimeout('{{ route("pos.restaurant.customer-store", [], false) }}', {
@@ -15593,6 +15620,7 @@ function restaurantPos() {
                 if (!current()) return;
                 if (data.success && data.customer?.id && window.TNPosPhone.matches(data.customer.phone, phone)) {
                     const cust = data.customer;
+                    if (window.TNPosPhone.snapshotConflict(this, cust)) return;
                     if (data.existing && (!customer || !name || name !== cust.name) &&
                         !window.confirm(window.TXT.customer_found_prefix + cust.name + ' · ' + cust.phone + '\n' + (address || cust.address || '') + '\n' + this.replaceCustomerText)) return;
                     if (!data.existing) this.allCustomers.push(cust);
@@ -16047,7 +16075,7 @@ function restaurantPos() {
         // v2 (Task 1101): shared by the popup AND the recent-calls panel rows.
         callerBillFrom(ev) {
             const phone = this.callerNumberOf(ev);
-            if (!phone || ev.ambiguous || ev.inactive || this.submitting || this.payAttemptUuid || this.holdAttemptUuid) return false;
+            if (!phone || ev.ambiguous || ev.inactive || window.TNPosPhone.contactLocked(this)) return false;
             const active = this.selectedCustomer;
             const match = window.TNPosPhone.verifiedCallerMatch(ev);
             const key = window.TNPosPhone.canonical(phone);
@@ -16059,6 +16087,7 @@ function restaurantPos() {
             if (sameNumber && (active.id || !match?.customer_id)) return true;
             if (active && (!sameNumber || !active.id) && !confirm(window.TXT.replace_order_customer)) return false;
             const name = match?.name || ev?.name || '';
+            if (match?.customer_id && window.TNPosPhone.snapshotConflict(this, {id: match.customer_id, name, phone})) return false;
             if (match?.customer_id) {
                 this.selectCustomerWithStats({ id: match.customer_id, name, phone, address: match.address || '' }, undefined, null, true);
             } else {

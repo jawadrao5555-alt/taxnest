@@ -18,10 +18,31 @@
             return /^[0-9+().\s-]+$/.test(phone) && n.length >= 10 && n.length <= 15
                 && !!key && (!key.startsWith('923') || key.length === 12);
         },
+        // A Local Core draft reserves a key before a Hold has ever been sent.
+        // Never release an uncertain write, or discard its key to permit a change.
+        contactLocked(ui) {
+            return !!(ui.submitting || ui.payingHeldOrderId ||
+                (ui.holdAttemptUuid && ui.holdAttemptUuid !== ui._editableHoldKey) ||
+                (ui.payAttemptUuid && ui.payAttemptUuid !== ui._editablePayKey));
+        },
+        savedProfile(ui, row) {
+            const original = ui._savedOrderContact;
+            return !!(row?.id && original?.id && String(row.id) === String(original.id) &&
+                (ui.editingBillId || ui.recalledOrderId || ui.activeDraftId));
+        },
+        snapshotConflict(ui, row) {
+            if (!this.savedProfile(ui, row)) return false;
+            const original = ui._savedOrderContact;
+            if (String(original.phone || '') === String(row.phone || '') &&
+                String(original.name || '') === String(row.name || '')) return false;
+            ui.showToast(ui.savedContactText || root.TXT.customer_contact_changed, 'error');
+            return true;
+        },
         // An explicit saved ID wins over a matching name, or a shared family number.
         canSwitch(ui, next) {
             const active = ui.selectedCustomer;
-            if (ui.submitting || ui.payAttemptUuid || ui.holdAttemptUuid) {
+            if (this.snapshotConflict(ui, next)) return false;
+            if (this.contactLocked(ui)) {
                 ui.showToast(root.TXT.customer_contact_changed, 'error');
                 return false;
             }

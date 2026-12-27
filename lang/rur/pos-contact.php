@@ -20,6 +20,7 @@ return [
     'retry' => 'Dobara check karein',
     'failed' => 'Latest detail confirm nahi hui. Save se pehle dobara check karein.',
     'changed' => 'Order ya customer badal gaya. Band kar ke dobara kholein.',
+    'snapshot' => 'Is saved order ka asal contact mehfooz hai. Doosra customer chunain ya jahan mumkin ho sirf is order ka contact use karein.',
     'locked' => 'Pehle pending payment ya hold mukammal karein.',
     'update' => 'Customer update karein',
     'correct' => 'Isi customer ka number badlein aur history barqarar rakhein?',

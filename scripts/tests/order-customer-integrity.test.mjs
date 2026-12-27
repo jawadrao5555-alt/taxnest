@@ -1,3 +1,4 @@
+import './pos-counter-contact.cases.mjs';
 import './pos-customer-picker-guard.test.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';

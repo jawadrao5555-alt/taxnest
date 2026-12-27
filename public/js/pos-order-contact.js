@@ -5,7 +5,7 @@
     const byId = () => document.getElementById('tn-order-contact');
     const phone = root.TNPosPhone;
     const summary = row => [row?.name, row?.phone, row?.address].filter(Boolean).join(' · ');
-    const blocked = ui => ui.submitting || ui.payAttemptUuid || ui.holdAttemptUuid || ui.payingHeldOrderId;
+    const blocked = ui => phone.contactLocked(ui);
 
     function open(ui, customer) {
         const dialog = byId();
@@ -24,6 +24,7 @@
         const start = ui.selectedCustomer, cart = ui.cart, orderType = ui.orderType;
         const original = { ...customer };
         const previous = { ...start };
+        const savedSnapshot = phone.savedProfile(ui, original);
         const destination = ui.selectedDeliveryAddress || '';
         const sourceNumber = String(original.phone || '').trim();
         tel.maxLength = fbr ? 20 : 30;
@@ -81,7 +82,9 @@
         }
         function addressFor(row) {
             if (!delivery) return '';
-            if (addressTouched || (row?.id && row.id === original.id)) return address.value.trim();
+            if ((addressTouched && address.value.trim()) || (row?.id && row.id === original.id) || (!row?.id && same())) {
+                return address.value.trim() || (row?.id ? row.address || '' : '');
+            }
             return row?.address || '';
         }
         function apply(row, mode) {
@@ -133,10 +136,11 @@
             const available = data.status === 'available';
             if (data.status === 'matched' && !matches.length) { fail(labels.failed); return; }
             notify(labels[data.status] || labels.failed);
-            const canCorrect = original.id && available && data.can_edit_phone;
+            const canCorrect = original.id && !savedSnapshot && available && data.can_edit_phone;
             action('update').hidden = !canCorrect;
             action('create').hidden = !available;
-            if (available && original.id && !data.can_edit_phone) notify(labels.available + ' ' + labels.noEdit);
+            if (available && savedSnapshot) notify(labels.snapshot + ' ' + labels.available);
+            else if (available && original.id && !data.can_edit_phone) notify(labels.available + ' ' + labels.noEdit);
             if (['inactive', 'ambiguous'].includes(data.status) && data.manage_url && /^\/(?:pos|fbr-pos)\/customers(?:\?|$)/.test(data.manage_url)) {
                 field('manage').href = data.manage_url;
                 field('manage').hidden = false;
@@ -152,6 +156,7 @@
                 button.textContent = labels.use;
                 button.onclick = async () => {
                     if (saving || !current() || number() !== expected) { fail(labels.changed); return; }
+                    if (phone.snapshotConflict(ui, row)) { notify(labels.snapshot); return; }
                     const chosen = addressFor(row);
                     if (!root.confirm([labels.replace, summary(row), delivery ? labels.checkAddress + ' ' + chosen : ''].filter(Boolean).join('\n'))) return;
                     busy(true);
@@ -178,8 +183,8 @@
             const valid = phone.validContact(number()) && number().length <= tel.maxLength;
             action('once').hidden = !valid || !!ui.editingBillId || !!ui.incomingOrderId;
             if (original.id && same()) {
-                action('update').hidden = false;
-                notify(labels.same);
+                action('update').hidden = savedSnapshot;
+                notify(savedSnapshot ? labels.snapshot : labels.same);
                 return;
             }
             if (!valid) { notify(labels.invalid); return; }
@@ -210,12 +215,12 @@
             if ((editing || (fbr && mode === 'create')) && !entered) {
                 notify(labels.required); name.focus(); return;
             }
+            if (editing && savedSnapshot) { notify(labels.snapshot); return; }
             const row = { id: null, name: entered || value, phone: value, address: '' };
-            const chosen = addressFor(editing ? original : row);
+            const chosen = editing && !addressTouched ? destination : addressFor(editing ? original : row);
             const prompt = mode === 'once' ? labels.oncePrompt : editing ? labels.correct : labels.createPrompt;
             if (!rename && !root.confirm([prompt, editing ? sourceNumber + ' → ' + value : summary(row),
-                delivery && (chosen || (editing && !addressTouched && destination)) ? labels.checkAddress + ' ' +
-                    (chosen || destination) : ''].filter(Boolean).join('\n'))) return;
+                delivery && chosen ? labels.checkAddress + ' ' + chosen : ''].filter(Boolean).join('\n'))) return;
             if (mode === 'once') { apply(row, mode); return; }
             const url = editing ? encodeURIComponent(original.id) + (rename ? '/name' : '/contact') : 'create';
             const body = editing

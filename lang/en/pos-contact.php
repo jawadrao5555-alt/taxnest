@@ -20,6 +20,7 @@ return [
     'retry' => 'Check again',
     'failed' => 'Could not confirm the latest details. Check again before saving.',
     'changed' => 'The order or customer changed. Close and reopen to refresh.',
+    'snapshot' => 'This saved order keeps its original contact. Choose a different customer or use a bill-only contact where offered.',
     'locked' => 'Finish the pending payment or hold first.',
     'update' => 'Update customer',
     'correct' => 'Change the number on this saved profile and keep its history?',

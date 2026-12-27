@@ -4042,6 +4042,8 @@ function restaurantPos() {
         showSearchDropdown: false,
         showCustomerPicker: false,
         pickerRevision: 0,
+        _savedOrderContact: null,
+        savedContactText: @js(__('pos-contact.snapshot')),
         replaceCustomerText: @js(__('pos-contact.replace')),
         customerSearch: '',
         customerLookupResult: null,
@@ -7868,6 +7870,7 @@ function restaurantPos() {
             if (!confirmed && window.TNPosPhone.validContact(this.customerSearch) &&
                 !window.TNPosPhone.matches(c.phone, this.customerSearch)) return;
             if (!confirmed && !window.TNPosPhone.canSwitch(this, c)) return;
+            if (confirmed && window.TNPosPhone.snapshotConflict(this, c)) return;
             if (c.id !== this.selectedCustomer?.id) this.customerNtn = '';
             this.pendingAddrRestore = null;
             this.selectedCustomer = { ...c };
@@ -8067,7 +8070,7 @@ function restaurantPos() {
         },
 
         async saveNewCustomer() {
-            if (this.savingCustomer || this.submitting || this.payAttemptUuid || this.holdAttemptUuid) return;
+            if (this.savingCustomer || window.TNPosPhone.contactLocked(this)) return;
             const name = this.newCustomerName.trim();
             const phone = this.newCustomerPhone;
             if (phone.length > 20 || !window.TNPosPhone.validContact(phone)) { this.showToast(window.TXT.customer_contact_invalid, 'error'); return; }
@@ -8099,7 +8102,7 @@ function restaurantPos() {
                 if (data.success) {
                     if (this.cart !== order || this.selectedCustomer !== customer || !current()
                         || (!this.showNewCustomerInline && !this.showNewCustomerModal)
-                        || this.submitting || this.payAttemptUuid || this.holdAttemptUuid
+                        || window.TNPosPhone.contactLocked(this)
                         || phone !== this.newCustomerPhone || address !== this.newCustomerAddress.trim()
                         || name !== this.newCustomerName.trim()) return;
                     if (draft && (!incoming || window.TNPosPhone.canonical(data.customer?.phone) !== incoming ||
@@ -8112,6 +8115,7 @@ function restaurantPos() {
                     if (!data.customer?.id || !window.TNPosPhone.matches(data.customer.phone, phone)) {
                         this.showToast(window.TXT.customer_contact_changed, 'error'); return;
                     }
+                    if (window.TNPosPhone.snapshotConflict(this, data.customer)) return;
                     if (data.existing && (!customer || !name || name !== data.customer.name) &&
                         !window.confirm(window.TXT.customer_found_prefix + data.customer.name + ' · ' + data.customer.phone + '\n' + (address || data.customer.address || '') + '\n' + this.replaceCustomerText)) return;
                     this._callerCustomerDraft = null;
@@ -9675,6 +9679,7 @@ function restaurantPos() {
                     this.customerPhoneQuery = this.selectedCustomer.phone || this.selectedCustomer.name || '';
                 }
                 this.activeDraftId = d.id;
+                this._savedOrderContact = this.selectedCustomer ? { ...this.selectedCustomer } : null;
                 this.startDraftLockRenewal(); // hold the edit lock while the cart is open
                 this.showDrafts = false;
                 this.fixCartIndex();
@@ -9950,7 +9955,7 @@ function restaurantPos() {
             const order = this.cart, customer = this.selectedCustomer, revision = this.pickerRevision;
             const current = () => this.cart === order && this.selectedCustomer === customer && this.showQuickAdd
                 && this.showCustomerPicker && revision === this.pickerRevision
-                && !this.submitting && !this.payAttemptUuid && !this.holdAttemptUuid
+                && !window.TNPosPhone.contactLocked(this)
                 && this.quickCustomerName.trim() === name && this.quickCustomerPhone.trim() === phone && this.quickCustomerAddress.trim() === address;
             try {
                 const res = await fetch('{{ route("fbrpos.api.customer-store") }}', {
@@ -9961,6 +9966,7 @@ function restaurantPos() {
                 if (!current()) return;
                 if (data.success && data.customer?.id && window.TNPosPhone.matches(data.customer.phone, phone)) {
                     const cust = data.customer;
+                    if (window.TNPosPhone.snapshotConflict(this, cust)) return;
                     if (data.existing && (!customer || !name || name !== cust.name) &&
                         !window.confirm(window.TXT.customer_found_prefix + cust.name + ' · ' + cust.phone + '\n' + (address || cust.address || '') + '\n' + this.replaceCustomerText)) return;
                     if (!data.existing) this.allCustomers.push(cust);
@@ -10319,7 +10325,7 @@ function restaurantPos() {
         // Shared by the popup AND the recent-calls panel rows.
         callerBillFrom(ev) {
             const phone = this.callerNumberOf(ev);
-            if (!phone || ev.ambiguous || ev.inactive || this.submitting || this.payAttemptUuid || this.holdAttemptUuid) return false;
+            if (!phone || ev.ambiguous || ev.inactive || window.TNPosPhone.contactLocked(this)) return false;
             const active = this.selectedCustomer;
             const match = window.TNPosPhone.verifiedCallerMatch(ev);
             const key = window.TNPosPhone.canonical(phone);
@@ -10330,9 +10336,9 @@ function restaurantPos() {
             }
             if (sameNumber && (active.id || !match?.customer_id)) return true;
             if (active && (!sameNumber || !active.id) && !confirm(window.TXT.replace_order_customer)) return false;
-            this.customerNtn = '';
-            this.pendingAddrRestore = null;
             const name = match?.name || ev?.name || '';
+            if (match?.customer_id && window.TNPosPhone.snapshotConflict(this, {id: match.customer_id, name, phone})) return false;
+            this.customerNtn = ''; this.pendingAddrRestore = null;
             if (match?.customer_id) {
                 this.selectCustomerWithStats({ id: match.customer_id, name, phone, address: match.address || '' }, undefined, null, true);
             } else {

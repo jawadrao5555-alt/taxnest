@@ -91,11 +91,25 @@ class SmartInvoiceImportController extends Controller
         return back()->with('success', 'Verified mapping saved as a new version. Refresh source review to apply it.');
     }
 
+    private static function approvalRequested(Request $request): bool
+    {
+        // Only the clicked submitter can request approval. Ignore URL parameters.
+        $body = $request->post();
+        $approve = ($body['review_action'] ?? null) === 'approve';
+        validator($body, [
+            'review_action' => 'sometimes|string|in:refresh,approve',
+            'approve' => $approve ? 'accepted' : 'sometimes|accepted',
+        ])->validate();
+
+        return $approve;
+    }
+
     public function review(Request $request, int $batchId)
     {
         $this->batch($batchId);
-        $request->validate(['exclusions' => 'nullable|array', 'exclusions.*' => 'nullable|string|max:500', 'approve' => 'sometimes|accepted', 'amounts' => 'nullable|array', 'amounts.*' => 'array', 'amounts.*.discount' => 'nullable|string|max:30', 'amounts.*.vat' => 'nullable|string|max:30', 'amounts.*.net' => 'nullable|string|max:30', 'amounts.*.evidence' => 'nullable|string|max:500']);
-        DB::transaction(function () use ($request, $batchId) {
+        $approve = self::approvalRequested($request);
+        $request->validate(['exclusions' => 'nullable|array', 'exclusions.*' => 'nullable|string|max:500', 'amounts' => 'nullable|array', 'amounts.*' => 'array', 'amounts.*.discount' => 'nullable|string|max:30', 'amounts.*.vat' => 'nullable|string|max:30', 'amounts.*.net' => 'nullable|string|max:30', 'amounts.*.evidence' => 'nullable|string|max:500']);
+        DB::transaction(function () use ($request, $batchId, $approve) {
             $batch = InvoiceImportBatch::where('company_id', app('currentCompanyId'))->whereKey($batchId)->lockForUpdate()->firstOrFail();
             abort_unless(in_array($batch->status, ['needs_review', 'validated'], true) && !$batch->approved_at, 409, 'Approved/processing source snapshots cannot be edited.');
             $raw = array_map(fn ($row) => ['row' => $row['row'], 'data' => $row['original_data'], 'errors' => $row['parse_errors'] ?? []], $batch->rowsArray());
@@ -123,7 +137,6 @@ class SmartInvoiceImportController extends Controller
             $review = (new SmartInvoiceImportReview())->review($raw, Company::findOrFail($batch->company_id), $batch->smart_source_system, $request->input('exclusions', []));
             $invalid = count(array_filter($review['rows'], fn ($row) => !empty($row['errors'])));
             $valid = count(array_filter($review['rows'], fn ($row) => $row['valid']));
-            $approve = $request->boolean('approve');
             if ($approve && ($invalid || !$valid)) {
                 throw \Illuminate\Validation\ValidationException::withMessages(['approve' => 'Resolve all source invoice blockers before approving drafts.']);
             }
@@ -136,6 +149,6 @@ class SmartInvoiceImportController extends Controller
                 'status' => $invalid ? 'needs_review' : 'validated',
                 'approved_at' => $approve ? now() : null, 'approved_by' => $approve ? auth()->id() : null]);
         });
-        return back()->with('success', $request->boolean('approve') ? 'Approved for draft creation. FBR submission remains a separate action.' : 'Source review refreshed.');
+        return back()->with('success', $approve ? 'Approved for draft creation. FBR submission remains a separate action.' : 'Source review refreshed.');
     }
 }

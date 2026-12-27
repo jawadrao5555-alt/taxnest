@@ -771,7 +771,7 @@
                         <template x-if="!bulkRunning()">
                             <div class="flex flex-wrap items-center gap-2">
                                 <button type="button" @click="window.location.reload()" class="px-3 py-1.5 bg-indigo-600 text-white rounded-lg text-xs font-bold hover:bg-indigo-700 transition">Refresh list</button>
-                                <button type="button" @click="dismissBulkSummary()" class="px-3 py-1.5 text-xs font-bold text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 underline">Dismiss</button>
+                                <button type="button" :disabled="bulkDismissing || bulkStarting" @click="dismissBulkSummary()" class="px-3 py-1.5 text-xs font-bold text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 underline">Dismiss</button>
                             </div>
                         </template>
                     </div>
@@ -1184,6 +1184,7 @@ function invoiceKeyboardNav() {
         bulkBatchKey: null,
         bulkProgress: null,
         bulkStarting: false,
+        bulkDismissing: false,
         bulkError: '',
         bulkPollTimer: null,
 
@@ -1259,17 +1260,23 @@ function invoiceKeyboardNav() {
             .then(async r => ({ ok: r.ok, status: r.status, data: await r.json().catch(() => ({})) }))
             .then(({ ok, status, data }) => {
                 this.bulkStarting = false;
-                if (data.batch_key && (ok || status === 409)) {
+                const queued = ok && data?.status === 'queued';
+                const existing = status === 409 && data?.status === 'already_running';
+                const batch = data?.batch;
+                if ((queued || existing) && Number.isSafeInteger(batch?.id) && batch.id > 0
+                    && data.batch_key === String(batch.id) && typeof batch.active === 'boolean'
+                    && batch.finished === !batch.active && (!existing || batch.active)) {
                     // 409 = a run is already going; attach to it instead.
                     this.bulkBatchKey = data.batch_key;
-                    if (data.batch) this.bulkProgress = data.batch;
+                    this.bulkProgress = batch;
                     this.bulkSelected = [];
                     this.scheduleBulkPoll(1200);
                 } else {
-                    alert(data.message || 'Could not start bulk submit.');
+                    alert(data?.status === 'error' && typeof data.message === 'string' && data.message
+                        ? data.message : 'Bulk status unconfirmed. Refresh to check progress before retrying.');
                 }
             })
-            .catch(() => { this.bulkStarting = false; alert('Network error — please try again.'); });
+            .catch(() => { this.bulkStarting = false; alert('Bulk status unconfirmed. Refresh to check progress before retrying.'); });
         },
 
         stopBulkSubmit() {
@@ -1280,11 +1287,24 @@ function invoiceKeyboardNav() {
                 .catch(() => { this.bulkError = 'Could not stop the run — please try again.'; });
         },
 
-        dismissBulkSummary() {
-            fetch('/invoices/bulk-submit-ack', { method: 'POST', headers: this.bulkHeaders(true) }).catch(() => {});
-            clearTimeout(this.bulkPollTimer);
-            this.bulkProgress = null;
-            this.bulkBatchKey = null;
+        async dismissBulkSummary() {
+            if (this.bulkDismissing || this.bulkStarting || !this.bulkProgress?.finished) return;
+            const key = this.bulkBatchKey;
+            const stillCurrent = () => this.bulkBatchKey === key && this.bulkProgress?.finished;
+            this.bulkDismissing = true;
+            this.bulkError = '';
+            try {
+                const response = await fetch('/invoices/bulk-submit-ack', { method: 'POST', headers: this.bulkHeaders(true) });
+                if (!response.ok || (await response.json())?.status !== 'ok') throw new Error();
+                if (!stillCurrent()) return;
+                clearTimeout(this.bulkPollTimer);
+                this.bulkProgress = null;
+                this.bulkBatchKey = null;
+            } catch {
+                if (stillCurrent()) this.bulkError = 'Could not confirm dismissal. Refresh the list or try again.';
+            } finally {
+                this.bulkDismissing = false;
+            }
         },
 
         handleKeydown(e) {

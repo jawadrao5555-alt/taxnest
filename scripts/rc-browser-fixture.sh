@@ -298,6 +298,11 @@ run() {
   cd "$ROOT"
   safe_browser node scripts/tests/rc-browser-chromium-socket-check.mjs
   safe_browser node --test scripts/tests/capture-post.test.mjs
+  if [[ "${RC_BROWSER_ONLY:-}" == fbr-di-bulk ]]; then
+    safe_browser node scripts/tests/di-bulk-start-response.cjs
+    safe_browser node scripts/tests/di-summary-dismiss.cjs
+    safe_browser node tests/js/di-source-resume.cjs
+  fi
   if [[ "${RC_BROWSER_ONLY:-}" == agent-build-identity ]]; then
     safe_browser node scripts/agent-build-display-smoke.mjs
   else

@@ -36,6 +36,8 @@ class TutorialVideoAdminController extends Controller
     {
         \App\Models\AdminUser::requireReleaseAdministrator();
         $video = TutorialVideo::findOrFail($id);
+        // Bind flashed validation input to the resolved video, never a posted row ID.
+        $request->merge(['_tutorial_metadata_id' => (string) $video->getKey()]);
         $data = $request->validate([
             'caption_path' => ['nullable', 'string', 'max:255', 'regex:~^/videos/[a-zA-Z0-9_/-]+\.vtt$~'],
             'caption_language' => 'nullable|in:en,ur',

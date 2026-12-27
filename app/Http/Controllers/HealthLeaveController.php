@@ -336,7 +336,7 @@ class HealthLeaveController extends Controller
 
         $isHalf = (bool) ($data['is_half_day'] ?? false);
         $days = $start->diffInDays($end) + 1;
-        if ($isHalf && $days === 1) {
+        if ($isHalf && $start->isSameDay($end)) {
             $days = 0.5;
         }
 

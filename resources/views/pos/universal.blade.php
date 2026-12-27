@@ -2074,7 +2074,7 @@ window.addEventListener('popstate', function() {
                                                 <span class="text-xs font-black" x-text="'T-' + t.table_number"></span>
                                                 <span class="text-[10px] font-bold whitespace-nowrap" :class="boardTileUrgent(t) ? 'animate-pulse' : ''" x-text="(boardTileUrgent(t) ? '⚠ ' : '') + boardTileTime(t)"></span>
                                             </span>
-                                            <span class="block" :class="t.order ? 'text-sm font-bold tabular-nums whitespace-normal' : 'text-[10px] truncate font-medium opacity-90'" style="overflow-wrap:anywhere;" x-text="boardTileSub(t)"></span>
+                                            <span class="block text-[10px] truncate font-medium opacity-90" x-text="boardTileSub(t)"></span>
                                         </button>
                                     </template>
                                 </div>
@@ -2299,7 +2299,7 @@ window.addEventListener('popstate', function() {
                                         <span>
                                             {{-- ZFC issue #10b: "Order Tayyar" misled — order is only PUNCHED, not ready. --}}
                                             <span class="inline-block text-[9px] font-bold text-white bg-purple-600 rounded-full px-1.5 py-px animate-pulse">{{ __('pos.new_order') }}</span>
-                                            <span class="block text-sm font-bold tabular-nums whitespace-normal text-purple-600 dark:text-purple-300" style="overflow-wrap:anywhere;" x-text="incomingForTable(t).waiter + ' • Rs ' + Math.round(incomingForTable(t).total_amount).toLocaleString()"></span>
+                                            <span class="block text-[9px] text-purple-600 dark:text-purple-300 font-medium truncate" x-text="incomingForTable(t).waiter + ' • Rs ' + Math.round(incomingForTable(t).total_amount).toLocaleString()"></span>
                                              <span class="block text-[9px] text-purple-500 dark:text-purple-300 font-bold" x-text="elapsedSince(incomingForTable(t).created_at || t.occupied_since)"></span>
                                         </span>
                                     </template>
@@ -2312,7 +2312,7 @@ window.addEventListener('popstate', function() {
                                                  surfaces aapas mein mutazad thay aur cashier ko har table
                                                  kholni parti thi. Ab dono ek hi formula par hain. --}}
                                             <p x-show="!t.order" class="text-[10px] text-gray-400" x-text="t.seats + window.TXT.sfx_seats"></p>
-                                            <span x-show="t.order" class="block text-sm font-bold tabular-nums whitespace-normal text-red-600 dark:text-red-300" style="overflow-wrap:anywhere;" x-text="tableOrderLine(t)"></span>
+                                            <span x-show="t.order" class="block text-[9px] font-bold text-red-600 dark:text-red-300 truncate" x-text="tableOrderLine(t)"></span>
                                             <span x-show="t.status === 'occupied'" class="text-[9px] text-red-500 font-medium" x-text="window.TXT.occupied_word + (elapsedSince(t.occupied_since) ? ' • ' + elapsedSince(t.occupied_since) : '')"></span>
                                             <span x-show="t.status === 'reserved'" class="text-[9px] text-amber-600 font-medium" x-text="window.TXT.reserved_word + (elapsedSince(t.locked_at) ? ' • ' + elapsedSince(t.locked_at) : '')"></span>
                                         </span>
@@ -2475,7 +2475,7 @@ window.addEventListener('popstate', function() {
          explicit CASH/CARD choice. Menu closes before this opens (no overlap). --}}
     <div x-show="boardConfirm" x-cloak x-transition.opacity class="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4" @click.self="if (!boardBusy) boardConfirm = null">
         <template x-if="boardConfirm">
-            <div class="bg-white dark:bg-gray-900 rounded-2xl shadow-2xl w-full max-w-sm overflow-hidden" x-transition.scale.90>
+            <div class="bg-white dark:bg-gray-900 rounded-2xl shadow-2xl w-full max-w-sm overflow-y-auto" style="max-height: 100%" x-transition.scale.90>
                 <div class="p-5 text-center border-b border-gray-100 dark:border-gray-800">
                     <p class="text-xs font-bold text-gray-400 uppercase tracking-wide">{{ __('pos.bill_will_be_final') }}</p>
                     <p class="text-2xl font-black text-gray-900 dark:text-white mt-1" x-text="'T-' + boardConfirm.table.table_number"></p>
@@ -2493,7 +2493,9 @@ window.addEventListener('popstate', function() {
                     <p x-show="boardCashDue() !== null" class="mt-1 text-xs text-gray-600 dark:text-gray-300">
                         {{ __('pos.fulfill_counter_amount') }} <strong x-text="boardCashDue() === null ? '' : 'Rs. ' + boardCashDue().toLocaleString()"></strong>
                     </p>
-                    <p aria-live="polite" class="mt-1 text-xs font-bold" :class="boardCashDifference() < 0 ? 'text-amber-600' : 'text-green-600'" x-text="boardCashDifferenceText()"></p>
+                    <p aria-live="polite" class="mt-1 text-lg sm:text-xl font-black tabular-nums break-words"
+                        :class="boardCashDifference() < 0 ? 'text-amber-700 dark:text-amber-300' : 'text-green-700 dark:text-green-300'"
+                        x-text="boardCashDifferenceText()"></p>
                     <button type="button" x-show="boardConfirm.cashQuote?.error" @click="loadBoardCashQuote()" :disabled="boardBusy"
                         class="mt-1 text-xs font-bold text-green-700 underline dark:text-green-300">{{ __('pos.sale_screen_try_again') }}</button>
                 </div>

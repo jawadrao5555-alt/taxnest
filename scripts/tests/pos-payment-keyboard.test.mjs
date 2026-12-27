@@ -5,13 +5,16 @@ import { runInNewContext } from 'node:vm';
 
 // Exercise the two real keyboard handlers with inert payment spies. Keep the
 // KOT feature block enabled and remove Blade comments and unrelated edit URLs.
-function keyboard(view) {
+function keyboard(view, contactOpen = false) {
     const source = view.match(/^([ \t]*)handleKey\(e\)\s*\{[\s\S]*?^\1\},/m)?.[0];
     assert.ok(source, 'sale keyboard handler must be present');
     const js = source.replace(/\{\{--[\s\S]*?--\}\}/g, '')
         .replace(/\{\{[^\n]*?\}\}/g, '')
         .replace(/^\s*@(if\(\$features->kot.*|endif)\s*$/gm, '');
-    return runInNewContext('({' + js + '})').handleKey;
+    const document = {
+        getElementById: id => id === 'tn-order-contact' ? {open: contactOpen} : null,
+    };
+    return runInNewContext('({' + js + '})', {document}).handleKey;
 }
 
 function control(tag, attrs = {}, inside = true) {
@@ -51,6 +54,12 @@ function sale(handleKey, state = {}) {
 for (const folder of ['pos', 'fbr-pos']) {
     const view = readFileSync(new URL('../../resources/views/' + folder + '/universal.blade.php', import.meta.url), 'utf8');
     const handler = keyboard(view);
+
+    test(folder + ': editing order contact keeps Enter and tender shortcuts out of checkout', () => {
+        const {calls, press} = sale(keyboard(view, true));
+        for (const key of ['Enter', '1', '2', '3']) assert.equal(press(key), false);
+        assert.deepEqual(calls, []);
+    });
 
     test(folder + ': Enter activates only the focused checkout button, never the default tender', () => {
         const {calls, press} = sale(handler);

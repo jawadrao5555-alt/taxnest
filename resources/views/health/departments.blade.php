@@ -70,8 +70,6 @@
                     </div>
                 </div>
 
-                <input type="hidden" name="is_active" value="1">
-
                 <div class="flex items-center gap-2">
                     <button type="submit" class="px-5 py-2.5 rounded-xl bg-teal-700 hover:bg-teal-800 text-white text-sm font-black transition">
                         {{ __('health.dept_save') }}

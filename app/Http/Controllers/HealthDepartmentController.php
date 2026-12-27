@@ -93,6 +93,8 @@ class HealthDepartmentController extends Controller
             return back()->withInput()->with('error', __('health.dept_branch_not_yours'));
         }
 
+        // Only the dedicated status actions may change an existing department's state.
+        unset($data['is_active']);
         $department->fill($data)->save();
 
         return redirect()->route('health.departments')->with('success', __('health.dept_updated'));

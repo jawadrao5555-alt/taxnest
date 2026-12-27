@@ -357,7 +357,13 @@ class WhtReportController extends Controller
     {
         $actor = $request->user();
         abort_unless($actor && $actor->is_active && (int) $actor->company_id === (int) app('currentCompanyId'), 403);
-        $key = hash('sha256', json_encode([$actor->id, $actor->company_id, $actor->role, $route], JSON_THROW_ON_ERROR));
+        $identity = [$actor->id, $actor->company_id, $actor->role, $route];
+        // Only literal "0" changed from unfiltered to filtered. Do not mix definitions.
+        $literalZero = ($filters['party'] ?? null) === '0';
+        $originalKey = hash('sha256', json_encode($identity, JSON_THROW_ON_ERROR));
+        $key = $literalZero
+            ? hash('sha256', json_encode([...$identity, 'party-zero-v2'], JSON_THROW_ON_ERROR))
+            : $originalKey;
         $continued = $request->hasAny(['cursor', 'ceiling', 'expected', 'sent', 'page_number', 'print_scope']);
         if ($continued) {
             abort_unless(\Illuminate\Support\Facades\URL::hasValidSignature($request), 403);
@@ -366,6 +372,9 @@ class WhtReportController extends Controller
                 'expected' => ['required', 'integer', 'min:1'], 'sent' => ['required', 'integer', 'min:1'],
                 'page_number' => ['required', 'integer', 'min:2'], 'print_scope' => ['required', 'string', 'size:64'],
             ]);
+            if ($literalZero && hash_equals($originalKey, $state['print_scope'])) {
+                abort(409, 'The printed group set changed. Start again from part one.');
+            }
             abort_unless(hash_equals($key, $state['print_scope']), 403);
             $ceiling = (int) $state['ceiling'];
             $cursor = (int) $state['cursor'];

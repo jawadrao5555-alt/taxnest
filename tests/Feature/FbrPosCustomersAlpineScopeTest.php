@@ -17,7 +17,10 @@ class FbrPosCustomersAlpineScopeTest extends TestCase
         );
         $this->assertSame(0, preg_match('/<tr\b[^>]*x-data="custRow\(/', $view));
         $this->assertStringContainsString('<tr x-show="editing"', $view);
-        $this->assertStringContainsString('x-if="!addrLoading && addresses.length === 0"', $view);
+        $this->assertStringContainsString('<template x-if="addrLoading">', $view);
+        $this->assertStringContainsString('<template x-if="addrLoaded && !addrLoading && addresses.length === 0">', $view);
+        $this->assertStringNotContainsString('x-if="!addrLoading && addresses.length === 0"', $view);
+        $this->assertStringContainsString('x-show="addrError" x-text="addrError"', $view);
         $this->assertStringContainsString('var next = row.nextElementSibling;', $view);
 
         $scopeStart = strpos($view, '<tbody class="divide-y divide-gray-100 dark:divide-gray-800" x-data="custRow(');

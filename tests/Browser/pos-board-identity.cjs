@@ -185,3 +185,19 @@ test('B15 tableless recalled order keeps manual confirmation only for that selec
   await ui.boardCancelConfirm();
   assert.equal(writes.length, 0);
 });
+
+test('B16 string tile matches numeric row and adjacent large string IDs remain distinct', async () => {
+  for (const [id, sibling, expected] of [
+    ['10', 11, 10],
+    ['9007199254740993', '9007199254740992', '9007199254740993'],
+  ]) {
+    const { ui, requests, recalls, writes } = fixture();
+    ui.boardMenuTable = tile(id, '7');
+    const pending = ui.boardViewEdit();
+    requests[0].done([row(sibling), row(expected, 'selected', 7)]);
+    await pending;
+    assert.equal(recalls.length, 1);
+    assert.equal(recalls[0].id, expected);
+    assert.equal(writes.length, 0);
+  }
+});

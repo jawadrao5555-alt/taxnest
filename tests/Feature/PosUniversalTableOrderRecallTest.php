@@ -22,14 +22,28 @@ class PosUniversalTableOrderRecallTest extends TestCase
         $boardViewEdit = $this->methodBody($blade, 'async boardViewEdit()');
         $directOpen = $this->methodBody($blade, 'async directOpenTable(t)');
 
-        foreach ([$boardViewEdit, $directOpen] as $method) {
-            $this->assertStringContainsString(
-                'list.find(o => Number(o.id) === Number(t.order.id))',
-                $method,
-                'The stored tile order must match whether MySQL returns string or integer ids.'
-            );
-            $this->assertStringNotContainsString(
-                '|| list[0]',
+        // Direct open still uses its inline numeric match. The popup delegates to
+        // the exact string matcher so large decimal IDs cannot alias a sibling.
+        $this->assertStringContainsString(
+            'list.find(o => Number(o.id) === Number(t.order.id))',
+            $directOpen
+        );
+        $read = $this->methodBody($blade, 'boardReadOrder(list, tableId, orderId) {');
+        $this->assertStringContainsString('tableId = String(t.id), orderId = String(t.order.id)', $boardViewEdit);
+        $this->assertStringContainsString('this.boardMenuCurrent(seq, tableId, orderId)', $boardViewEdit);
+        $this->assertStringContainsString('if (!current()) return;', $boardViewEdit);
+        $this->assertStringContainsString('const match = this.boardReadOrder(orders, tableId, orderId);', $boardViewEdit);
+        $this->assertStringContainsString("const ord = match?.items.length && match.source !== 'waiter' ? match : null;", $boardViewEdit);
+        $this->assertStringContainsString('const matches = list.filter(', $read);
+        $this->assertStringContainsString("typeof o.id === 'string' || Number.isSafeInteger(o.id)", $read);
+        $this->assertStringContainsString('String(o.id) === orderId', $read);
+        $this->assertStringContainsString('if (matches.length !== 1) return null;', $read);
+        $this->assertStringContainsString('String(order.table_id) !== tableId', $read);
+        $this->assertStringContainsString('String(order.table.id) !== tableId', $read);
+
+        foreach ([$boardViewEdit, $directOpen, $read] as $method) {
+            $this->assertDoesNotMatchRegularExpression(
+                '/\b(?:list|orders|arr)\s*\[\s*0\s*\]/',
                 $method,
                 'A failed match must not load another open order from the same table.'
             );

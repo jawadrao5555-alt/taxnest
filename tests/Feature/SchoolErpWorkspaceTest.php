@@ -306,9 +306,24 @@ class SchoolErpWorkspaceTest extends TestCase
         $this->post('/school-erp/admissions', [
             'student_id' => $student->id, 'term_id' => $term->id, 'admitted_on' => '2027-02-01',
         ])->assertSessionHasNoErrors();
+        $candidateUrl = '/school-erp/gradebook?class_id='.$class->id.'&roster_page=1&eligible_page=2';
+        $stale = $this->get($candidateUrl)->assertOk()
+            ->assertSee(__('school_erp.roster_candidates_first_page'))
+            ->assertDontSee(__('school_erp.no_roster_candidates'))
+            ->assertDontSee('name="student_id"', false);
+        $firstPage = $stale->viewData('availableStudents')->url(1);
+        $stale->assertSee($firstPage);
+        parse_str((string) parse_url($firstPage, PHP_URL_QUERY), $candidateQuery);
+        $this->assertSame((string) $class->id, $candidateQuery['class_id']);
+        $this->assertSame('1', $candidateQuery['roster_page']);
+        $this->assertSame('1', $candidateQuery['eligible_page']);
+        $this->get($firstPage)->assertOk()->assertSee($student->student_reference);
         $this->post($classPath.'/students', ['student_id' => $student->id])->assertSessionHasNoErrors()->assertRedirect();
         $this->post($classPath.'/students', ['student_id' => $student->id])->assertSessionHasNoErrors()->assertRedirect();
         $this->assertDatabaseCount('school_erp_class_students', 1);
+        $this->get($candidateUrl)->assertOk()
+            ->assertSee(__('school_erp.no_roster_candidates'))
+            ->assertDontSee(__('school_erp.roster_candidates_first_page'));
 
         $assessmentInput = ['code' => 'QUIZ-1', 'title' => 'Synthetic Quiz', 'max_points' => '7.50'];
         $this->postJson($classPath.'/assessments', $assessmentInput + ['assessed_on' => '2026-12-31'])
@@ -325,9 +340,17 @@ class SchoolErpWorkspaceTest extends TestCase
 
         $gradePage = '/school-erp/gradebook?class_id='.$class->id.'&assessment_id='.$assessment->id;
         $this->get($gradePage)->assertOk()->assertSee($assessmentInput['title'])->assertSee('6.05')->assertSee($student->display_name);
+        $scoreLabel = 'aria-label="'.e(__('school_erp.score').' · '.$student->student_reference).'"';
+        $saveLabel = 'aria-label="'.e(__('school_erp.save_score').' · '.$student->student_reference).'"';
+        $this->get($gradePage)->assertOk()
+            ->assertSee($scoreLabel, false)->assertSee($saveLabel, false)
+            ->assertSee('name="student_id" value="'.$student->id.'"', false)
+            ->assertSee('name="assessment_id" value="'.$assessment->id.'"', false);
         $viewer = User::factory()->create(['company_id' => $owner->company_id, 'role' => 'viewer', 'is_active' => true]);
         DB::table('branch_user')->insert(['branch_id' => $campus, 'user_id' => $viewer->id, 'access_level' => 'read_only']);
         $this->actingAs($viewer, SchoolErpPanel::GUARD)->get($gradePage)->assertOk()->assertSee('6.05')->assertDontSee($classPath.'/grades');
+        $this->get($gradePage)->assertOk()->assertDontSee($scoreLabel, false)
+            ->assertDontSee($saveLabel, false)->assertDontSee('name="score"', false);
         $this->postJson($classPath.'/grades', $gradeInput + ['score' => '6.25'])->assertForbidden();
         $employee = User::factory()->create(['company_id' => $owner->company_id, 'role' => 'employee', 'is_active' => true]);
         DB::table('branch_user')->insert(['branch_id' => $elsewhere, 'user_id' => $employee->id, 'access_level' => 'full']);
@@ -339,6 +362,43 @@ class SchoolErpWorkspaceTest extends TestCase
         $this->actingAs($owner, SchoolErpPanel::GUARD)->post('/school-erp/students/'.$student->id.'/transfer', ['campus_id' => $elsewhere])->assertSessionHasNoErrors();
         $this->get($gradePage)->assertOk()->assertSee($student->student_reference)->assertSee('6.05')->assertDontSee($student->display_name);
         $this->postJson($classPath.'/grades', $gradeInput + ['score' => '6.25'])->assertUnprocessable()->assertJsonValidationErrors('student_id');
+    }
+
+    public function test_gradebook_viewer_can_distinguish_same_day_assessments_by_code(): void
+    {
+        $this->travelTo(now()->setDate(2027, 2, 12));
+        $owner = $this->owner('quiz');
+        $campus = $this->branch($owner, 'Synthetic campus');
+        $viewer = User::factory()->create(['company_id' => $owner->company_id, 'role' => 'viewer', 'is_active' => true]);
+        DB::table('branch_user')->insert(['branch_id' => $campus, 'user_id' => $viewer->id, 'access_level' => 'read_only']);
+        app(\App\Services\SchoolErpWorkspace::class)->addTerm($owner, [
+            'code' => 'SPR27', 'name' => 'Spring', 'starts_on' => '2027-01-01', 'ends_on' => '2027-05-31',
+        ]);
+        $book = app(\App\Services\SchoolErpGradebook::class);
+        $book->addClass($owner, [
+            'name' => 'Science', 'code' => 'SCI', 'campus_id' => $campus,
+            'term_id' => DB::table('school_erp_terms')->where('company_id', $owner->company_id)->sole()->id,
+        ]);
+        $classId = DB::table('school_erp_classes')->where('company_id', $owner->company_id)->sole()->id;
+        foreach (['Q-A', 'Q-B'] as $code) {
+            $book->addAssessment($owner, $classId, [
+                'code' => $code, 'title' => 'Quiz', 'assessed_on' => '2027-02-10', 'max_points' => '7.50',
+            ]);
+        }
+
+        $this->actingAs($viewer, SchoolErpPanel::GUARD);
+        $path = '/school-erp/gradebook?class_id='.$classId.'&assessment_id=';
+        $choices = DB::table('school_erp_assessments')->where('class_id', $classId)->pluck('id', 'code');
+        $this->assertCount(2, $choices);
+        foreach ($choices as $code => $id) {
+            $page = $this->get($path.$id)->assertOk()
+                ->assertSee('Q-A · Quiz · 2027-02-10')->assertSee('Q-B · Quiz · 2027-02-10')
+                ->assertSee('<p>'.$code.' · Quiz · ', false)->assertSee('7.50')
+                ->assertSee('value="'.$id.'" selected', false)->assertDontSee('name="score"', false);
+            $this->assertSame((int) $id, (int) $page->viewData('assessment')->id);
+        }
+        $this->actingAs($this->owner('outside'), SchoolErpPanel::GUARD)
+            ->getJson($path.$choices['Q-A'])->assertNotFound();
     }
 
     private function owner(string $name, string $vertical = NestErps::SCHOOL, bool $subscribe = true): User

@@ -101,6 +101,7 @@ return [
     'add_to_class' => 'طالب علم کو جماعت میں شامل کریں',
     'class_roster' => 'جماعت کے طلبہ کی فہرست',
     'class_former_student' => 'کیمپس منتقل ہوچکا ہے',
+    'roster_candidates_first_page' => 'دستیاب طلبہ کو پہلے صفحے پر دیکھیں',
     'no_roster_candidates' => 'اس جماعت کے لیے مزید داخل شدہ طلبہ دستیاب نہیں۔',
     'no_class_students' => 'اس جماعت میں کوئی طالب علم شامل نہیں۔',
     'roster_saved' => 'طالب علم جماعت میں شامل ہوگیا۔',

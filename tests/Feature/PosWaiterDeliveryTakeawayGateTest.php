@@ -288,6 +288,43 @@ class PosWaiterDeliveryTakeawayGateTest extends TestCase
         $this->assertSame(0, DB::table('restaurant_orders')->count(), 'no order/KOT may be created');
     }
 
+    public function test_waiter_dine_in_after_parcel_requires_an_available_company_table(): void
+    {
+        Schema::create('restaurant_tables', function (Blueprint $table) {
+            $table->id();
+            $table->unsignedBigInteger('company_id');
+            $table->string('table_number');
+            $table->boolean('is_active')->default(true);
+            $table->string('status')->default('available');
+            $table->timestamp('occupied_since')->nullable();
+            $table->timestamps();
+        });
+        $company = $this->makeCompany([
+            'pos_waiter_takeaway_enabled' => true,
+            'feature_flags' => ['tables' => true, 'kot' => true, 'kitchen' => true],
+        ]);
+        $this->makeUser($company, 'pos_waiter');
+        DB::table('restaurant_tables')->insert([
+            ['id' => 7, 'company_id' => $company->id, 'table_number' => '07'],
+            ['id' => 8, 'company_id' => $company->id + 1, 'table_number' => '08'],
+        ]);
+        $send = fn (int $id) => app(RestaurantWaiterController::class)->storeOrder(
+            Request::create('/pos/waiter/orders', 'POST', [
+                'order_type' => 'dine_in', 'table_id' => $id,
+                'items' => [['name' => 'Fixture', 'quantity' => 2, 'unit_price' => 1]],
+            ])
+        );
+        $this->assertSame(422, $send(8)->getStatusCode());
+        $this->assertSame(0, DB::table('restaurant_orders')->count());
+        $this->assertSame(200, $send(7)->getStatusCode());
+        $this->assertDatabaseHas('restaurant_orders', [
+            'company_id' => $company->id, 'order_type' => 'dine_in', 'table_id' => 7,
+        ]);
+        $this->assertSame(409, $send(7)->getStatusCode());
+        $this->assertSame(1, DB::table('restaurant_orders')->count());
+        $this->assertDatabaseHas('restaurant_tables', ['id' => 8, 'status' => 'available']);
+    }
+
     public function test_waiter_takeaway_allowed_when_toggle_on(): void
     {
         $c = $this->makeCompany(['pos_waiter_takeaway_enabled' => true]);

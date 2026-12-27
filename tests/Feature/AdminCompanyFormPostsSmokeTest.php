@@ -329,6 +329,28 @@ class AdminCompanyFormPostsSmokeTest extends TestCase
 
     // ── Company update ───────────────────────────────────────────────────
 
+    public function test_company_profile_update_distinguishes_an_omitted_franchise_from_explicit_removal(): void
+    {
+        $saved = DB::table('franchises')->insertGetId([
+            'name' => 'Suspended fixture', 'email' => 'inactive@example.test', 'status' => 'suspended',
+        ]);
+        $active = DB::table('franchises')->insertGetId([
+            'name' => 'Active fixture', 'email' => 'active@example.test', 'status' => 'active',
+        ]);
+        $profile = ['province' => 'Khyber Pakhtunkhwa', 'address' => "Suite 2\r\nNorth Road"];
+        $id = $this->makeCompany($profile + ['franchise_id' => $saved]);
+        $url = "/admin/companies/{$id}";
+        $this->actingAsAdmin();
+
+        foreach ([[[], $saved], [['franchise_id' => ''], null], [['franchise_id' => (string) $active], $active]] as [$choice, $expected]) {
+            $this->from($url.'/edit')->put($url, ['name' => 'Profile fixture'] + $profile + $choice)
+                ->assertRedirect(route('saas.admin.companies.show', $id))->assertSessionHasNoErrors();
+            $this->assertDatabaseHas('companies', $profile + [
+                'id' => $id, 'name' => 'Profile fixture', 'franchise_id' => $expected,
+            ]);
+        }
+    }
+
     public function test_company_update_saves_profile_fields(): void
     {
         $id = $this->makeCompany();

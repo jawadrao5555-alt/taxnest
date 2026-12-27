@@ -1,3 +1,5 @@
+import '../../tests/Browser/fbr-receipt-delay-source.cjs';
+import '../../tests/Browser/fbr-receipt-grace-identity.cjs';
 import '../../tests/Browser/pos-receipt-invalid-margin.cjs';
 import test from 'node:test';import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';import {execFileSync} from 'node:child_process';import {launchLocalBrowser} from '../lib/local-browser.mjs';
 const php=process.env.PHP_BINARY||'php';

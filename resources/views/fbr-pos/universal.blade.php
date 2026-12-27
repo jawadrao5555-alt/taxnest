@@ -4989,10 +4989,19 @@ function restaurantPos() {
             if (!skipReceipt && this.autoPrintEnabled) {
                 // Task 565: offline bill bhi "bill complete" hai — flag ON ho to
                 // wahi Yes/No gate; Yes par mojooda 400ms timing waisi hi.
+                // Keep only the original display fields across confirmation and the delay.
+                const { uuid: ref, queued_at, customer, method: tender, total, items } = rec;
+                const slip = Object.freeze({
+                    uuid: ref, queued_at, customer, method: tender, total,
+                    items: Object.freeze(items.map(({ name, qty, price }) => Object.freeze({ name, qty, price }))),
+                });
+                const scheduleSlip = () => setTimeout(() => {
+                    if (this.lastOfflineRec) this.printOfflineReceipt(slip);
+                }, 400);
                 if (this.printConfirmAsk) {
-                    this.openPrintConfirm(() => setTimeout(() => this.printOfflineReceipt(), 400));
+                    this.openPrintConfirm(scheduleSlip);
                 } else {
-                    setTimeout(() => this.printOfflineReceipt(), 400);
+                    scheduleSlip();
                 }
             }
             this.clearCart();
@@ -5072,8 +5081,7 @@ function restaurantPos() {
         // Client-rendered interim receipt for an OFFLINE bill (no server template
         // reachable). Grand TOTAL only — never prints subtotal/tax lines, which
         // also satisfies the strictest "Show Tax on Receipt = OFF" policy.
-        printOfflineReceipt() {
-            const r = this.lastOfflineRec;
+        printOfflineReceipt(r = this.lastOfflineRec) {
             if (!r) return;
             const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
             const rows = (r.items || []).map(i =>
@@ -8759,19 +8767,19 @@ function restaurantPos() {
             }
         },
 
-        async printReceipt(onAfterPrint) {
-            if (!this.lastTransactionId) { if (typeof onAfterPrint === 'function') onAfterPrint(); return; }
+        async printReceipt(onAfterPrint, receiptId = this.lastTransactionId) {
+            if (!receiptId || !this.lastTransactionId) { if (typeof onAfterPrint === 'function') onAfterPrint(); return; }
             // Task 655: fiscal_device grace — bill abhi 'pending' hai to chand
             // seconds ka bounded intezar (submit aa jaye to PEHLI slip par hi FBR
             // fiscal number chapta hai), warna jo bhi haalat hai usi par print.
-            await this.fbrPrintGrace();
-            const url = '/fbr-pos/transaction/' + this.lastTransactionId + '/receipt?auto_print=1';
+            if (this.lastTransactionId === receiptId) await this.fbrPrintGrace();
+            const url = '/fbr-pos/transaction/' + receiptId + '/receipt?auto_print=1';
             console.log('[printReceipt] URL=', url, 'isRestaurantMode=', this.isRestaurantMode);
             const fallback = () => this._printViaIframe('print-receipt-frame', url, 'width=400,height=700', onAfterPrint);
             // Task 1263: silent-first — enqueue a Desktop Agent print job; the
             // iframe/popup path stays the fallback when the queue is unreachable.
             if (this.silentBillPrint) {
-                const ok = await this.trySilentPrint({ type: 'fbr_bill', transaction_id: this.lastTransactionId });
+                const ok = await this.trySilentPrint({ type: 'fbr_bill', transaction_id: receiptId });
                 if (ok) {
                     // deduped = this bill is ALREADY on its way to the printer
                     // (double-press guard) — tell the cashier to wait, no 2nd copy.
@@ -8893,10 +8901,10 @@ function restaurantPos() {
         // skipReceiptOverride (Task 520, port of Task 514): cashier ne per-bill
         // "Receipt print karein" checkbox UNTICK kiya — SIRF is bill ki receipt
         // auto-print skip; KOT gate / FBR submission / receipt popup sab untouched.
-        runAutoPrintChain(orderId, isFbrHeld, skipReceiptOverride = false, askConfirmed = false) {
+        runAutoPrintChain(orderId, isFbrHeld, skipReceiptOverride = false, askConfirmed = false, receiptId = this.lastTransactionId) {
             // MASTER GATE — auto-print OFF means NOTHING fires automatically.
             if (!this.autoPrintEnabled) return;
-            const hasReceipt = !!this.lastTransactionId;
+            const hasReceipt = !!receiptId;
             const wantsKot = !!this.autoKotEnabled && !!orderId;
             const wantsReceipt = hasReceipt && !skipReceiptOverride;
             if (!wantsReceipt && !wantsKot) return;
@@ -8910,8 +8918,8 @@ function restaurantPos() {
             // bhi nahi — KOT-only chain seedha chalti hai.
             if (this.printConfirmAsk && !askConfirmed && wantsReceipt) {
                 this.openPrintConfirm(
-                    () => this.runAutoPrintChain(orderId, isFbrHeld, skipReceiptOverride, true),
-                    () => this.runAutoPrintChain(orderId, isFbrHeld, true, true),
+                    () => this.runAutoPrintChain(orderId, isFbrHeld, skipReceiptOverride, true, receiptId),
+                    () => this.runAutoPrintChain(orderId, isFbrHeld, true, true, receiptId),
                 );
                 return;
             }
@@ -8923,10 +8931,10 @@ function restaurantPos() {
                     this.queuePrintTimer(() => {
                         this.printReceipt(() => {
                             this.queuePrintTimer(() => this.printKitchenTicket(orderId, null, isFbrHeld), 80);
-                        });
+                        }, receiptId);
                     }, 150);
                 } else if (wantsReceipt) {
-                    this.queuePrintTimer(() => this.printReceipt(), 150);
+                    this.queuePrintTimer(() => this.printReceipt(null, receiptId), 150);
                 } else if (wantsKot) {
                     // Pathological case: no transaction (so no receipt possible) but KOT requested.
                     this.queuePrintTimer(() => this.printKitchenTicket(orderId, null, isFbrHeld), 150);

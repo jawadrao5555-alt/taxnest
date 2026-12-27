@@ -278,7 +278,6 @@
         var input = document.getElementById('custSearchInput');
         var table = document.getElementById('custTable');
         var countLine = document.getElementById('custCountLine');
-        var pager = document.getElementById('custPager');
         var clearBtn = document.getElementById('custClearBtn');
         if (!input || !table) return;
 
@@ -305,11 +304,19 @@
             table.insertAdjacentHTML('beforeend', html);
         }
 
+        // The pager is rendered after this inline script.
+        function setPager(html) {
+            var pager = document.getElementById('custPager');
+            if (pager) pager.innerHTML = html;
+        }
+
         function runSearch(q) {
             if (q === lastSent) return;
             lastSent = q;
             if (controller) controller.abort();
             controller = new AbortController();
+            var request = controller;
+            setPager('');
             countLine.textContent = searchingTxt;
             var url = new URL(baseUrl, window.location.href);
             if (q) url.searchParams.set('q', q);
@@ -322,11 +329,12 @@
             })
                 .then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); })
                 .then(function (data) {
+                    if (request !== controller || input.value.trim() !== q) return;
                     if (!data || !data.success) throw new Error('bad payload');
                     // Alpine initialises the injected tbodies itself (it watches
                     // the DOM), so custRow() state comes back with them.
                     swapRows(data.html);
-                    if (pager) pager.innerHTML = data.pagination || '';
+                    setPager(data.pagination || '');
                     countLine.textContent = q
                         ? foundTpl.replace('__F__', data.found).replace('__T__', data.total)
                         : totalTpl.replace('__T__', data.total);
@@ -337,6 +345,7 @@
                     } catch (e) { /* older browsers: not worth failing over */ }
                 })
                 .catch(function (e) {
+                    if (request !== controller || input.value.trim() !== q) return;
                     if (e && e.name === 'AbortError') return;
                     lastSent = null;
                     countLine.textContent = failedTxt;
@@ -345,8 +354,15 @@
 
         input.addEventListener('input', function () {
             var q = input.value.trim();
-            instantFilter(q);
             clearTimeout(timer);
+            if (q === lastSent) return;
+            // Invalidate immediately, including while the next query is debounced.
+            if (controller) controller.abort();
+            controller = null;
+            lastSent = null;
+            setPager('');
+            countLine.textContent = searchingTxt;
+            instantFilter(q);
             timer = setTimeout(function () { runSearch(q); }, 350);
         });
 

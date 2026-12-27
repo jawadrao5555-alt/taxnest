@@ -1550,6 +1550,30 @@ async function verifyCompanyFiscalToolbar(admin, companyId, width, eligibleId) {
     await dialog.getByRole('button',{name:'Close'}).click();
     if (writes.length !== 1 || writes[0] !== path + '/reporting/pra'
         || await pra.getAttribute('aria-checked') !== 'true') throw Error('Failed save changed state or retried');
+    // Exercise native serialization on a detached copy of the authenticated synthetic editor.
+    const editor = await page.goto(baseUrl + path + '/edit', {waitUntil: 'domcontentloaded'});
+    if (!editor?.ok() || new URL(page.url()).pathname !== path + '/edit') throw Error('Company editor unavailable');
+    await page.locator('select[name="franchise_id"]').evaluate(field => {
+      const form = field.form.cloneNode(true);
+      const franchise = form.querySelector('select[name="franchise_id"]');
+      const province = form.querySelector('select[name="province"]');
+      const address = form.querySelector('textarea[name="address"]');
+      const unavailable = new Option('Unavailable fixture', '17');
+      unavailable.disabled = true;
+      franchise.add(unavailable);
+      franchise.add(new Option('Active fixture', '29'));
+      franchise.selectedIndex = franchise.options.length - 2;
+      province.add(new Option('Azad Kashmir', 'Azad Kashmir', true, true));
+      address.value = 'Suite 2\nNorth Road';
+      const data = new FormData(form);
+      if (data.has('franchise_id') || data.get('province') !== 'Azad Kashmir'
+          || data.get('address') !== address.value) throw Error('Company profile did not retain saved fields');
+      franchise.value = '';
+      if (new FormData(form).get('franchise_id') !== '') throw Error('Explicit None unavailable');
+      franchise.value = '29';
+      if (new FormData(form).get('franchise_id') !== '29') throw Error('Explicit assignment unavailable');
+    });
+    pass('Company editor distinguishes omitted and explicitly cleared assignments and preserves address lines');
     const eligiblePath = '/admin/companies/' + eligibleId;
     const togglePath = eligiblePath + '/ims-fee-review/toggle';
     const actions = [];

@@ -101,6 +101,7 @@ return [
     'add_to_class' => 'Student ko class mein shamil karein',
     'class_roster' => 'Class ki fehrist',
     'class_former_student' => 'Campus badal chuka hai',
+    'roster_candidates_first_page' => 'Dastiyab students ko pehle safhay par dekhein',
     'no_roster_candidates' => 'Is class ke liye mazeed dakhil shuda students dastiyab nahi.',
     'no_class_students' => 'Is class mein koi student shamil nahi.',
     'roster_saved' => 'Student class mein shamil ho gaya.',

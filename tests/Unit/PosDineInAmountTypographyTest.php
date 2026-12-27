@@ -17,6 +17,11 @@ final class PosDineInAmountTypographyTest extends TestCase
             $this->assertStringContainsString($style, $line);
         }
         $this->assertStringNotContainsString('truncate', $line);
+
+        // Screen Fit scales viewport units. Keep the scroll area inside the padded overlay.
+        $this->assertSame(1, preg_match('~<template x-if="boardConfirm">\s*(<div\b[^>]*>)~', $view, $dialog));
+        $this->assertStringContainsString('overflow-y-auto', $dialog[1]);
+        $this->assertStringContainsString('max-height: 100%', $dialog[1]);
     }
 
     public function test_picker_and_board_keep_their_original_compact_labels(): void

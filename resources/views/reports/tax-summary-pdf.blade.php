@@ -3,7 +3,7 @@
 @section('content')
     <div class="report-title">
         <h2>Tax Collection Summary - {{ $year }}</h2>
-        <div class="period">Financial Year {{ $year }} | View: {{ ucfirst($viewType ?? 'Whole') }}{{ isset($partyName) && $partyName ? ' | Party: ' . $partyName : '' }}</div>
+        <div class="period">Financial Year {{ $year }} | View: {{ ucfirst($viewType ?? 'Whole') }}{{ filled($partyFilter ?? null) ? ' | Party: ' . $partyFilter : '' }}</div>
     </div>
 
 

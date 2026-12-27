@@ -3,7 +3,7 @@
 @section('content')
     <div class="report-title">
         <h2>WHT Collection Report</h2>
-        <div class="period">Period: {{ $fromDate }} to {{ $toDate }} | View: {{ ucfirst($viewType ?? 'Whole') }}{{ isset($partyName) && $partyName ? ' | Party: ' . $partyName : '' }}</div>
+        <div class="period">Period: {{ $fromDate }} to {{ $toDate }} | View: {{ ucfirst($viewType ?? 'Whole') }}{{ filled($partyFilter ?? null) ? ' | Party: ' . $partyFilter : '' }}</div>
     </div>
 
 

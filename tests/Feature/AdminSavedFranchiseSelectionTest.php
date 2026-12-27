@@ -16,6 +16,8 @@ class AdminSavedFranchiseSelectionTest extends TestCase
         $franchises = collect([(object) ['id' => 29, 'name' => 'Example']]);
         $render = fn () => Blade::render($fragment, ['company' => $company, 'franchises' => $franchises]);
         $this->assertStringContainsString('<option disabled selected>', $render());
+        // Standalone Blade rendering skips the web StartSession middleware.
+        request()->setLaravelSession(app('session.store'));
         session()->flashInput(['franchise_id' => null]);
         $this->assertStringNotContainsString('disabled selected', $render());
         session()->flashInput(['franchise_id' => '29']);

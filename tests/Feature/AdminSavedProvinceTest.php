@@ -19,6 +19,8 @@ class AdminSavedProvinceTest extends TestCase
             $this->assertStringContainsString('value="'.e($value).'" selected', $html);
         }
         $this->assertSame(8, substr_count($render(null), '<option'));
+        // Standalone Blade rendering skips the web StartSession middleware.
+        request()->setLaravelSession(app('session.store'));
         session()->flashInput(['province' => 'Sindh']);
         $this->assertStringContainsString('value="Sindh" selected', $render('Azad Kashmir'));
         session()->flashInput(['province' => null]);

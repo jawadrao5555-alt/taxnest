@@ -15,6 +15,8 @@ class AdminCompanyAddressTest extends TestCase
         $render = fn () => Blade::render($match[0], ['company' => $company]);
         $this->assertStringContainsString(">Suite 2\nNorth Road</textarea>", $render());
         $draft = "A & B\n</textarea><b>Example</b>";
+        // Standalone Blade rendering skips the web StartSession middleware.
+        request()->setLaravelSession(app('session.store'));
         session()->flashInput(['address' => $draft]);
         $this->assertStringContainsString('>'.e($draft).'</textarea>', $render());
         session()->flashInput(['address' => null]);

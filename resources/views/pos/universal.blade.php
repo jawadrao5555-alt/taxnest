@@ -2673,7 +2673,7 @@ window.addEventListener('popstate', function() {
                 </div>
                 <div class="p-4 grid grid-cols-1 gap-2">
                     <button @click="boardCancelAsk = null" :disabled="boardBusy" class="w-full py-2.5 rounded-xl text-sm font-bold text-gray-700 dark:text-gray-200 bg-gray-100 dark:bg-gray-800 hover:bg-gray-200 transition">{{ __('pos.cancel_keep_order') }}</button>
-                    <button @click="boardCancelConfirm()" :disabled="boardBusy" class="w-full py-2.5 rounded-xl text-sm font-extrabold text-white bg-red-600 hover:bg-red-700 disabled:opacity-40 transition"><span x-show="!boardBusy">{{ __('pos.cancel_yes_free') }}</span><span x-show="boardBusy">…</span></button>
+                    <button @click="boardCancelConfirm()" :disabled="boardBusy || !boardCancelReady(boardCancelAsk)" class="w-full py-2.5 rounded-xl text-sm font-extrabold text-white bg-red-600 hover:bg-red-700 disabled:opacity-40 transition"><span x-show="!boardBusy">{{ __('pos.cancel_yes_free') }}</span><span x-show="boardBusy">…</span></button>
                 </div>
             </div>
         </template>
@@ -5452,6 +5452,7 @@ function restaurantPos() {
         handoffError: '',
         boardMenuTable: null,   // tile clicked → action menu modal
         boardMenuItems: null,   // lazy-fetched items of the open table's order (null = loading)
+        boardMenuSeq: 0,
         boardOnlineQuote: null, // authoritative qr_payment total for the open order
         boardOnlineQuoteSeq: 0, // stale-response guard when the popup changes/retries
         boardConfirm: null,     // Final payment and its optional cash tender
@@ -10399,25 +10400,38 @@ function restaurantPos() {
             if (t.status === 'reserved') return window.TXT.reserved_word + (this.elapsedSince(t.locked_at) ? ' • ' + this.elapsedSince(t.locked_at) : '');
             return (t.floor ? t.floor + ' • ' : '') + 'Free table';
         },
+        // Keep string IDs exact, including PDO strings beyond JS integer precision.
+        boardReadOrder(list, tableId, orderId) {
+            if (!Array.isArray(list) || !/^[1-9]\d*$/.test(tableId) || !/^[1-9]\d*$/.test(orderId)) return null;
+            const matches = list.filter(o => o && (typeof o.id === 'string' || Number.isSafeInteger(o.id))
+                && String(o.id) === orderId);
+            if (matches.length !== 1) return null;
+            const order = matches[0];
+            if (order.table_id !== undefined && String(order.table_id) !== tableId) return null;
+            if (order.table && String(order.table.id) !== tableId) return null;
+            return Array.isArray(order.items) ? order : null;
+        },
+        boardMenuCurrent(seq, tableId, orderId) {
+            return this.boardMenuSeq === seq && !!this.boardMenuTable?.order
+                && String(this.boardMenuTable.id) === tableId
+                && String(this.boardMenuTable.order.id) === orderId;
+        },
         openBoardMenu(t) {
             if (this.boardBusy) return;
+            const seq = ++this.boardMenuSeq;
             this.boardMenuTable = t;
             this.loadBoardOnlineQuote(t);
-            // Items list (Pizza Master feedback, Jul 2026): lazy-fetch so the
-            // board endpoint stays light — only the OPEN popup pays this cost.
             this.boardMenuItems = null;
             if (t && t.order) {
+                const tableId = String(t.id), orderId = String(t.order.id);
+                const current = () => this.boardMenuCurrent(seq, tableId, orderId);
                 fetch('/pos/restaurant/orders/by-table/' + t.id, { headers: { 'Accept': 'application/json' } })
                     .then(r => r.ok ? r.json() : [])
                     .then(list => {
-                        // Popup may have moved to another table meanwhile — guard.
-                        if (!this.boardMenuTable || this.boardMenuTable.id !== t.id) return;
-                        const arr = Array.isArray(list) ? list : [];
-                        // Number() dono taraf — live PDO ids ko STRING deta hai.
-                        const ord = arr.find(o => Number(o.id) === Number(t.order.id)) || arr[0];
-                        this.boardMenuItems = (ord && Array.isArray(ord.items)) ? ord.items : [];
+                        if (!current()) return;
+                        this.boardMenuItems = this.boardReadOrder(list, tableId, orderId)?.items ?? [];
                     })
-                    .catch(() => { if (this.boardMenuTable && this.boardMenuTable.id === t.id) this.boardMenuItems = []; });
+                    .catch(() => { if (current()) this.boardMenuItems = []; });
             }
         },
         loadBoardOnlineQuote(t) {
@@ -10498,21 +10512,26 @@ function restaurantPos() {
         async boardViewEdit() {
             const t = this.boardMenuTable;
             if (!t || !t.order || this.boardBusy) return;
+            const seq = this.boardMenuSeq, tableId = String(t.id), orderId = String(t.order.id);
+            const cart = this.cart, length = cart.length, note = this.kitchenNotes;
+            const recalled = this.recalledOrderId, incoming = this.incomingOrderId, editing = this.editingBillId;
+            const selected = this.selectedTable?.id;
+            const current = () => this.boardMenuCurrent(seq, tableId, orderId)
+                && this.cart === cart && this.cart.length === length && this.kitchenNotes === note
+                && this.recalledOrderId === recalled && this.incomingOrderId === incoming
+                && this.editingBillId === editing && this.selectedTable?.id === selected;
             this.boardBusy = true;
             try {
                 if (t.order.source === 'waiter') {
                     await this.claimAndLoadIncoming({ id: t.order.id });
-                    this.boardMenuTable = null;
+                    if (this.boardMenuCurrent(seq, tableId, orderId)) this.boardMenuTable = null;
                     return;
                 }
                 const res = await fetch('/pos/restaurant/orders/by-table/' + t.id, { headers: { 'Accept': 'application/json' } });
                 const orders = res.ok ? await res.json() : [];
-                const list = Array.isArray(orders) ? orders : [];
-                // MySQL's PDO result can serialize ids as strings while the
-                // table-status payload has a numeric id. Never fall back to
-                // another order on this table: that can put the wrong dine-in
-                // bill in the cart when a table has more than one open order.
-                const ord = list.find(o => Number(o.id) === Number(t.order.id));
+                if (!current()) return;
+                const match = this.boardReadOrder(orders, tableId, orderId);
+                const ord = match?.items.length && match.source !== 'waiter' ? match : null;
                 if (!ord) {
                     this.showToast(window.TXT.order_not_found_refreshing, 'warning');
                     this.loadTableStatus();
@@ -10523,7 +10542,7 @@ function restaurantPos() {
                 this.recallOrder(ord);
                 this.boardMenuTable = null;
             } catch (e) {
-                this.showToast(window.TXT.order_load_failed_conn, 'error');
+                if (current()) this.showToast(window.TXT.order_load_failed_conn, 'error');
             } finally { this.boardBusy = false; }
         },
         // ZFC (3 Aug 2026): boot-time twin of boardViewEdit for ?table_id=
@@ -10917,6 +10936,42 @@ function restaurantPos() {
             this.boardCancelMade = {};
             if (this.boardCancelAsk) this.boardCancelAsk.reason = '';
         },
+        boardCancelReady(ask) {
+            if (!ask) return false;
+            const scope = ask.readScope;
+            if (!scope) return true; // Existing synchronous held/claimed dialogs.
+            if (scope.tableless) return !this.incomingOrderId && !this.panelTableInfo()
+                && String(this.recalledOrderId) === scope.orderId && String(ask.order.id) === scope.orderId;
+            if (String(ask.order.id) !== scope.orderId || !ask.items?.length) return false;
+            return scope.panel
+                ? !this.incomingOrderId && String(this.recalledOrderId) === scope.orderId
+                    && String(this.panelTableInfo()?.id) === scope.tableId
+                : this.boardMenuCurrent(scope.seq, scope.tableId, scope.orderId);
+        },
+        async loadBoardCancelItems(table, panel) {
+            // Read back the reactive dialog after assignment. A reopened prompt
+            // for the same order is a different request, even with the same IDs.
+            const ask = this.boardCancelAsk;
+            const tableId = String(table?.id), orderId = String(ask.order.id);
+            ask.readScope = { tableId, orderId, panel, seq: this.boardMenuSeq };
+            try {
+                const res = table && await fetch('/pos/restaurant/orders/by-table/' + tableId, { headers: { 'Accept': 'application/json' } });
+                const list = res?.ok ? await res.json() : null;
+                if (this.boardCancelAsk !== ask) return;
+                const full = this.boardReadOrder(list, tableId, orderId);
+                if (!full?.items.length) throw new Error('order_unavailable');
+                ask.items = full.items;
+                if (!this.boardCancelReady(ask)) throw new Error('order_changed');
+                if (panel) {
+                    ask.order.kot_sent_at = full.kot_sent_at || ask.order.kot_sent_at;
+                    ask.order.total_amount = full.total_amount ?? ask.order.total_amount;
+                }
+            } catch (e) {
+                if (this.boardCancelAsk !== ask) return;
+                ask.items = [];
+                this.showToast(window.TXT.order_load_failed_conn, 'error');
+            }
+        },
         // Free table: reserved-only → release; any open order (cashier OR waiter,
         // Task #409) → confirm + soft-cancel via the same deleteOrder endpoint.
         async boardFree() {
@@ -10926,17 +10981,9 @@ function restaurantPos() {
                 // ZFC (2 Aug 2026): bare confirm() ki jagah warning modal — items
                 // ki list + "KOT kitchen ja chuki hai" ka alert, taake bana hua
                 // khana anjane mein cancel na ho.
-                this.boardCancelAsk = { table: t, order: t.order, items: null };
+                this.boardCancelAsk = { table: t, order: t.order, items: null, reason: '' };
                 this.boardCancelMade = {};
-            if (this.boardCancelAsk) this.boardCancelAsk.reason = '';
-                try {
-                    const res = await fetch('/pos/restaurant/orders/by-table/' + t.id, { headers: { 'Accept': 'application/json' } });
-                    const list = res.ok ? await res.json().catch(() => null) : null;
-                    const full = Array.isArray(list) ? list.find(o => o.id === t.order.id) : null;
-                    if (this.boardCancelAsk && this.boardCancelAsk.order && this.boardCancelAsk.order.id === t.order.id) {
-                        this.boardCancelAsk.items = (full && Array.isArray(full.items)) ? full.items : [];
-                    }
-                } catch (e) { if (this.boardCancelAsk) this.boardCancelAsk.items = []; }
+                await this.loadBoardCancelItems(t, false);
                 return;
             } else if (t.status === 'reserved') {
                 this.releaseTable(t.id);
@@ -10947,7 +10994,7 @@ function restaurantPos() {
         },
         async boardCancelConfirm() {
             const ask = this.boardCancelAsk;
-            if (!ask || this.boardBusy) return;
+            if (!ask || this.boardBusy || !this.boardCancelReady(ask)) return;
             if (!String(ask.reason || '').trim()) { this.showToast(window.TXT.cancellation_reason_required, 'error'); return; }
             const t = ask.table;
             this.boardBusy = true;
@@ -11164,19 +11211,14 @@ function restaurantPos() {
                 items: null,
             };
             this.boardCancelMade = {};
-            if (this.boardCancelAsk) this.boardCancelAsk.reason = '';
-            try {
-                const res = ti ? await fetch('/pos/restaurant/orders/by-table/' + ti.id, { headers: { 'Accept': 'application/json' } }) : null;
-                const list = (res && res.ok) ? await res.json().catch(() => null) : null;
-                const full = Array.isArray(list) ? list.find(o => Number(o.id) === Number(oid)) : null;
-                if (this.boardCancelAsk && this.boardCancelAsk.order && Number(this.boardCancelAsk.order.id) === Number(oid)) {
-                    this.boardCancelAsk.items = (full && Array.isArray(full.items)) ? full.items : [];
-                    if (full) {
-                        this.boardCancelAsk.order.kot_sent_at = full.kot_sent_at || this.boardCancelAsk.order.kot_sent_at;
-                        this.boardCancelAsk.order.total_amount = full.total_amount || this.boardCancelAsk.order.total_amount;
-                    }
-                }
-            } catch (e) { if (this.boardCancelAsk) this.boardCancelAsk.items = []; }
+            this.boardCancelAsk.reason = '';
+            if (!ti) {
+                // A recalled order without a table has no by-table lookup.
+                this.boardCancelAsk.items = [];
+                this.boardCancelAsk.readScope = { tableless: true, orderId: String(oid) };
+                return;
+            }
+            await this.loadBoardCancelItems(ti, true);
         },
 
         // ── Global mouse-wheel forwarding ──────────────────────────────────────

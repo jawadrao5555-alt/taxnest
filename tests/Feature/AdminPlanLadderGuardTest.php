@@ -274,4 +274,46 @@ class AdminPlanLadderGuardTest extends TestCase
         $broken->assertSee('Package ladder needs attention');
         $broken->assertSee('khata_enabled');
     }
+
+    public function test_create_and_edit_fields_match_the_plan_validation_limits(): void
+    {
+        DB::table('pricing_plans')->insert([
+            'name' => 'Example DI',
+            'product_type' => 'di',
+            'invoice_limit' => -1,
+        ]);
+
+        $page = $this->actingAsAdmin()->get('/admin/plans')->assertOk();
+        $html = new \DOMDocument();
+        $html->loadHTML($page->getContent(), LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_NONET);
+        $xpath = new \DOMXPath($html);
+        $common = ['invoice_limit' => -1, 'max_users' => -1, 'max_products' => -1,
+            'max_terminals' => -1, 'price_yearly' => 0];
+
+        foreach (['showForm', 'editing'] as $mode) {
+            $selector = "//form[@x-show='$mode']";
+            $limits = $common;
+            if ($mode === 'editing') {
+                $selector .= "[.//input[@name='ai_page_limit']]";
+                $limits += ['ai_page_limit' => -1, 'fair_use_limit' => 0];
+            }
+            $forms = $xpath->query($selector);
+            $this->assertSame(1, $forms->length, $mode);
+            foreach ($limits as $field => $min) {
+                $inputs = $xpath->query(".//input[@name='$field']", $forms->item(0));
+                $this->assertSame(1, $inputs->length, "$mode $field");
+                $input = $inputs->item(0);
+                $this->assertSame('number', $input->getAttribute('type'));
+                $this->assertSame((string) $min, $input->getAttribute('min'), "$mode $field");
+                $this->assertSame($field === 'invoice_limit', $input->hasAttribute('required'));
+                if ($field === 'price_yearly') {
+                    $this->assertSame('1', $input->getAttribute('step'));
+                }
+            }
+        }
+
+        $page->assertSee('Annual price override in PKR')
+            ->assertSee('leave blank to keep the current annual setting');
+        $this->assertSame('-1', $xpath->evaluate("string(//form[.//input[@name='ai_page_limit']]//input[@name='invoice_limit']/@value)"));
+    }
 }

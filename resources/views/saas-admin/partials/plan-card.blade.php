@@ -137,35 +137,35 @@
             @endforeach
             @if($plan->product_type === 'di')
             <div>
-                <label class="text-[10px] text-gray-500 dark:text-gray-400 uppercase">Annual Price (PKR / 12 mo — blank = monthly × 12 less 6%)</label>
-                <input type="number" name="price_yearly" value="{{ $plan->price_yearly ?? '' }}" step="1" class="w-full bg-gray-800 border border-gray-700 rounded-lg text-white text-sm px-3 py-1.5 focus:ring-2 focus:ring-indigo-500">
+                <label class="text-[10px] text-gray-500 dark:text-gray-400 uppercase">Annual Price (PKR / 12 mo — leave blank to keep the current annual setting)</label>
+                <input type="number" name="price_yearly" min="0" value="{{ $plan->price_yearly ?? '' }}" step="1" class="w-full bg-gray-800 border border-gray-700 rounded-lg text-white text-sm px-3 py-1.5 focus:ring-2 focus:ring-indigo-500">
             </div>
             @endif
             <div>
                 <label class="text-[10px] text-gray-500 dark:text-gray-400 uppercase">Invoice Limit</label>
-                <input type="number" name="invoice_limit" value="{{ $plan->invoice_limit }}" required class="w-full bg-gray-800 border border-gray-700 rounded-lg text-white text-sm px-3 py-1.5 focus:ring-2 focus:ring-indigo-500">
+                <input type="number" name="invoice_limit" min="-1" value="{{ $plan->invoice_limit }}" required class="w-full bg-gray-800 border border-gray-700 rounded-lg text-white text-sm px-3 py-1.5 focus:ring-2 focus:ring-indigo-500">
             </div>
             @if($plan->product_type === 'di')
             <div>
                 <label class="text-[10px] text-gray-500 dark:text-gray-400 uppercase">AI Pages / month (-1 = unlimited)</label>
-                <input type="number" name="ai_page_limit" value="{{ (int) ($plan->ai_page_limit ?? 0) }}" class="w-full bg-gray-800 border border-gray-700 rounded-lg text-white text-sm px-3 py-1.5 focus:ring-2 focus:ring-indigo-500">
+                <input type="number" name="ai_page_limit" min="-1" value="{{ (int) ($plan->ai_page_limit ?? 0) }}" class="w-full bg-gray-800 border border-gray-700 rounded-lg text-white text-sm px-3 py-1.5 focus:ring-2 focus:ring-indigo-500">
             </div>
             <div>
                 <label class="text-[10px] text-gray-500 dark:text-gray-400 uppercase">Fair-Use Cap (unlimited plans only — blank = none)</label>
-                <input type="number" name="fair_use_limit" value="{{ $plan->fair_use_limit !== null ? intval($plan->fair_use_limit) : '' }}" class="w-full bg-gray-800 border border-gray-700 rounded-lg text-white text-sm px-3 py-1.5 focus:ring-2 focus:ring-indigo-500">
+                <input type="number" name="fair_use_limit" min="0" value="{{ $plan->fair_use_limit !== null ? intval($plan->fair_use_limit) : '' }}" class="w-full bg-gray-800 border border-gray-700 rounded-lg text-white text-sm px-3 py-1.5 focus:ring-2 focus:ring-indigo-500">
             </div>
             @endif
             <div>
                 <label class="text-[10px] text-gray-500 dark:text-gray-400 uppercase">Max Terminals</label>
-                <input type="number" name="max_terminals" value="{{ $plan->max_terminals }}" class="w-full bg-gray-800 border border-gray-700 rounded-lg text-white text-sm px-3 py-1.5 focus:ring-2 focus:ring-indigo-500">
+                <input type="number" name="max_terminals" min="-1" value="{{ $plan->max_terminals }}" class="w-full bg-gray-800 border border-gray-700 rounded-lg text-white text-sm px-3 py-1.5 focus:ring-2 focus:ring-indigo-500">
             </div>
             <div>
                 <label class="text-[10px] text-gray-500 dark:text-gray-400 uppercase">Max Users</label>
-                <input type="number" name="max_users" value="{{ $plan->max_users }}" class="w-full bg-gray-800 border border-gray-700 rounded-lg text-white text-sm px-3 py-1.5 focus:ring-2 focus:ring-indigo-500">
+                <input type="number" name="max_users" min="-1" value="{{ $plan->max_users }}" class="w-full bg-gray-800 border border-gray-700 rounded-lg text-white text-sm px-3 py-1.5 focus:ring-2 focus:ring-indigo-500">
             </div>
             <div>
                 <label class="text-[10px] text-gray-500 dark:text-gray-400 uppercase">Max Products</label>
-                <input type="number" name="max_products" value="{{ $plan->max_products }}" class="w-full bg-gray-800 border border-gray-700 rounded-lg text-white text-sm px-3 py-1.5 focus:ring-2 focus:ring-indigo-500">
+                <input type="number" name="max_products" min="-1" value="{{ $plan->max_products }}" class="w-full bg-gray-800 border border-gray-700 rounded-lg text-white text-sm px-3 py-1.5 focus:ring-2 focus:ring-indigo-500">
             </div>
             <div class="flex flex-wrap items-center gap-4 pt-4">
                 <label class="flex items-center gap-1.5 text-sm text-gray-400"><input type="checkbox" name="inventory_enabled" value="1" {{ $plan->inventory_enabled ? 'checked' : '' }} class="rounded bg-gray-800 border-gray-600 text-indigo-500"> Inventory</label>

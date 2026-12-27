@@ -16,3 +16,5 @@ test('actual table-setting component remains visible and operable, 1366/390 ligh
   }await p.close();
  }}finally{await b.close();}
 });
+
+import './waiter-parcel-table.test.mjs';

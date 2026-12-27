@@ -2117,9 +2117,8 @@ class RestaurantPosController extends Controller
                 ->where('status', 'completed')
                 ->selectRaw('COUNT(*) as cnt, COALESCE(SUM(total_amount),0) as total')
                 ->first();
-            $restOrders = RestaurantOrder::where('company_id', $companyId)
+            $restOrders = \App\Services\PosCustomerPhoneIdentity::unlinkedCompletedOrders((int) $companyId)
                 ->where('customer_id', $c->id)
-                ->where('status', 'completed')
                 ->count();
             $totalOrders = ($posOrders->cnt ?? 0) + $restOrders;
             $totalSpent = round((float) ($posOrders->total ?? 0) + PosCustomerSpend::deletedLocalTotal((int) $companyId, $c), 2);
@@ -3197,9 +3196,8 @@ class RestaurantPosController extends Controller
             ->orderBy('created_at', 'desc')
             ->first();
 
-        $restaurantOrders = RestaurantOrder::where('company_id', $companyId)
+        $restaurantOrders = \App\Services\PosCustomerPhoneIdentity::unlinkedCompletedOrders((int) $companyId)
             ->where('customer_id', $customer->id)
-            ->where('status', 'completed')
             ->count();
 
         $totalVisits = $totalOrders + $restaurantOrders;

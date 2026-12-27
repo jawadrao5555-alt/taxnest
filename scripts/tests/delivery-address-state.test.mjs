@@ -3,14 +3,17 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 const source=fs.readFileSync(new URL('../../resources/views/pos/universal.blade.php',import.meta.url),'utf8');
+const phoneScript=fs.readFileSync(new URL('../../public/js/pos-phone-identity.js',import.meta.url),'utf8');
+const approveCustomerSwitch=()=>true;
 function method(name){const start=source.search(new RegExp('^        (?:async )?'+name+'\\(', 'm'));assert(start>=0);return source.slice(start,source.indexOf('\n        },',start)+11).trim();}
 function fixture(){
  const requests=[];const fetch=(url)=>new Promise((resolve,reject)=>requests.push({url,resolve,reject}));
- const context=vm.createContext({fetch,console:{error(){}},window:{TXT:{}},setTimeout,clearTimeout});
+ const context=vm.createContext({fetch,console:{error(){}},confirm:approveCustomerSwitch,window:{TXT:{},confirm:approveCustomerSwitch},setTimeout,clearTimeout});
+ vm.runInContext(phoneScript,context);
  const names=['hasDeliveryPortion','loadCustomerAddresses','saveNewAddress','selectLookedUpCustomer','selectCustomerWithStats','selectCustomerFromPhone','_selectQuickCustomer'];
  for(const name of ['waitForDeliveryAddress'])if(source.includes('        async '+name+'('))names.push(name);
  const ui=vm.runInContext('({'+names.map(method).join('\n')+'})',context);
- Object.assign(ui,{selectedCustomer:{id:1,name:'A',address:'A default'},orderType:'delivery',customerAddresses:[],selectedDeliveryAddress:'',showToast(){},$nextTick(){},_fetchWithTimeout:fetch});
+ Object.assign(ui,{selectedCustomer:{id:1,name:'A',address:'A default'},orderType:'delivery',customerAddresses:[],selectedDeliveryAddress:'',showCustomerPicker:true,customerSearch:'',showToast(){},$nextTick(){},_fetchWithTimeout:fetch});
  return {ui,requests,reply(n,addresses){requests[n].resolve({ok:true,json:async()=>({addresses})});}};
 }
 test('customer default is available immediately, before address-book response',async()=>{
@@ -32,7 +35,8 @@ test('picker customer path initializes delivery selection without waiting for st
  assert.equal(f.ui.selectedDeliveryAddress,'B address');f.reply(0,[{id:0,address:'B address'}]);await pending;
 });
 test('phone lookup customer path initializes delivery selection',async()=>{
- const f=fixture();f.ui.customerLookupResult={found:true,stats:{},customer:{id:3,name:'C',address:'C address'}};
+ const f=fixture();f.ui.customerSearch='03000000003';
+ f.ui.customerLookupResult={found:true,stats:{},customer:{id:3,name:'C',address:'C address',phone:f.ui.customerSearch}};
  f.ui.selectLookedUpCustomer();assert.equal(f.ui.selectedDeliveryAddress,'C address');f.reply(0,[{id:0,address:'C address'}]);
 });
 test('network failure preserves known default and does not invent another address',async()=>{
@@ -137,9 +141,9 @@ function checkoutAddressFixture(panel, action, typed, existing) {
         await new Promise(resolve => setImmediate(resolve));
         return { ok: true, json: async () => ({ addresses: [{ id: 0, address: profile.address }] }) };
     };
-    const context = vm.createContext({ fetch, window: { TXT: {} }, console, AbortController, setTimeout, clearTimeout,
+    const context = vm.createContext({ fetch, confirm: approveCustomerSwitch, window: { TXT: {}, confirm: approveCustomerSwitch }, console, AbortController, setTimeout, clearTimeout,
         document: {getElementById: () => ({dataset: {confirmOrder: 'Use this address?'}})} });
-    vm.runInContext(read('public/js/pos-phone-identity.js'), context);
+    vm.runInContext(phoneScript, context);
     const ui = {
         cart: [{ quantity: 1 }], orderType: 'delivery', selectedCustomer: null,
         selectedDeliveryAddress: '', customerAddresses: [], pendingAddrRestore: null,
@@ -149,7 +153,8 @@ function checkoutAddressFixture(panel, action, typed, existing) {
         newCustomerName: 'Guest', quickCustomerName: 'Guest', newCustomerAddress: typed, quickCustomerAddress: typed,
         fetchWithTimeout: fetch, _fetchWithTimeout: fetch, showToast() {}, $nextTick() {},
         holdBlockedByManual: () => false, hasManualItems: () => false, hasDealItems: () => false,
-        holdAttemptUuid: 'synthetic', hasMixedService: () => false,
+        // Let holdOrder allocate its key after customer selection, as in a fresh sale.
+        holdAttemptUuid: null, _newOfflineUuid: () => 'synthetic', hasMixedService: () => false,
     };
     // Exercise the actual FBR customer watcher, including its address reset.
     let watch = '';

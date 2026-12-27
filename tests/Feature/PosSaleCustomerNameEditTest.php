@@ -367,6 +367,161 @@ class PosSaleCustomerNameEditTest extends TestCase
         ])->assertUnprocessable();
     }
 
+    public function test_corrected_digit_returns_the_exact_active_owner_without_moving_or_renaming_either_profile(): void
+    {
+        foreach (['pos', 'fbrpos'] as $guard) {
+            $shop = $this->company('One digit '.$guard, $guard);
+            $this->actingAs($this->user($shop, 'pos_admin'), $guard);
+            $a = $this->customer($shop, 'Same name', '03000000059');
+            $b = $this->customer($shop, 'Same name', '+92 300 0000058');
+            $b->update(['address' => 'Second lane', 'cnic' => 'Private']);
+            $this->customer($this->company('Unrelated '.$guard), 'Foreign', '03000000058');
+
+            foreach ([[$a, $b, '0300-0000058'], [$b, $a, '00923000000059']] as [$source, $owner, $typed]) {
+                $this->postJson(route($guard.'.api.customers.resolve'), ['phone' => $typed])
+                    ->assertOk()->assertHeader('Cache-Control', 'no-store, private')
+                    ->assertJsonPath('status', 'matched')->assertJsonPath('can_edit_phone', true)
+                    ->assertJsonCount(1, 'matches')->assertJsonPath('matches.0.id', $owner->id)
+                    ->assertJsonPath('matches.0.total_orders', 0)
+                    ->assertJsonMissingPath('matches.0.cnic')->assertJsonMissingPath('matches.0.khata_balance');
+                $this->patchJson(route($guard.'.api.customers.contact', $source->id), [
+                    'name' => 'Do not rename either row', 'phone' => $typed,
+                    'expected_phone' => $source->phone, 'expected_name' => $source->name,
+                ])->assertUnprocessable()->assertJsonPath('success', false)
+                    ->assertJsonPath('status', 'matched')->assertJsonPath('matches.0.id', $owner->id);
+                $this->assertSame('Same name', $source->fresh()->name);
+                $this->assertSame($source->phone, $source->fresh()->phone);
+                $this->assertSame('Same name', $owner->fresh()->name);
+            }
+            $this->assertSame('Second lane', $b->fresh()->address);
+            $this->assertSame(2, PosCustomer::where('company_id', $shop->id)->count());
+        }
+    }
+
+    public function test_strict_new_customer_rechecks_ownership_and_never_reports_an_existing_profile_as_new(): void
+    {
+        foreach (['pos', 'fbrpos'] as $guard) {
+            $shop = $this->company('Create '.$guard, $guard);
+            $this->actingAs($this->user($shop), $guard);
+            $original = $this->customer($shop, 'Same', '03000000058');
+            $foreign = $this->customer($this->company('Other '.$guard), 'Elsewhere', '03000000059');
+            $resolve = route($guard.'.api.customers.resolve');
+            $create = route($guard.'.api.customers.create');
+            if ($guard === 'fbrpos') {
+                $this->postJson($create, ['phone' => '03000000050'])->assertUnprocessable()->assertJsonValidationErrors('name');
+                $this->postJson($create, ['phone' => '0 3 0 0 0 0 0 0 0 5 0', 'name' => 'Long contact'])
+                    ->assertUnprocessable()->assertJsonValidationErrors('phone');
+            }
+            foreach (['030', '0300000005', '0300bad0059', '00000000000000000'] as $invalid) {
+                $this->postJson($resolve, ['phone' => $invalid])->assertUnprocessable();
+                $this->postJson($create, ['phone' => $invalid, 'name' => 'Invalid'])->assertUnprocessable();
+            }
+            $this->postJson($resolve, ['phone' => $foreign->phone])->assertOk()
+                ->assertJsonPath('status', 'available')->assertJsonCount(0, 'matches')
+                ->assertJsonPath('can_edit_phone', $guard === 'pos');
+            $id = $this->postJson($create, [
+                'phone' => $foreign->phone, 'name' => 'Same', 'address' => 'New address',
+                'company_id' => $foreign->company_id, 'customer_id' => $original->id,
+            ])->assertOk()->assertJsonPath('success', true)->json('customer.id');
+            $this->assertNotSame($original->id, $id);
+            $this->assertNotSame($foreign->id, $id);
+
+            // A stale second terminal still believes this phone is available.
+            $this->postJson($create, [
+                'phone' => '+92 300 0000059', 'name' => 'Wrong', 'address' => 'Wrong',
+            ])->assertUnprocessable()->assertJsonPath('status', 'matched')
+                ->assertJsonPath('matches.0.id', $id)->assertJsonPath('matches.0.address', 'New address')
+                ->assertJsonMissingPath('customer')->assertJsonPath('success', false);
+            $this->assertSame(2, PosCustomer::where('company_id', $shop->id)->count());
+            $this->assertSame('03000000058', $original->fresh()->phone);
+            $this->assertSame('Elsewhere', $foreign->fresh()->name);
+            $this->assertDatabaseHas('pos_customers', ['company_id' => $shop->id, 'id' => $id, 'name' => 'Same', 'address' => 'New address']);
+        }
+    }
+
+    public function test_inactive_or_shared_phone_never_auto_selects_and_only_active_rows_can_be_chosen(): void
+    {
+        foreach (['pos', 'fbrpos'] as $guard) {
+            $shop = $this->company('Shared '.$guard, $guard);
+            $this->actingAs($this->user($shop), $guard);
+            $inactive = $this->customer($shop, 'Inactive', '03000000058');
+            $inactive->update(['is_active' => false]);
+            $resolve = route($guard.'.api.customers.resolve');
+            $create = route($guard.'.api.customers.create');
+            $body = ['phone' => '03000000058', 'name' => 'New'];
+            $this->postJson($resolve, $body)->assertOk()->assertJsonPath('status', 'inactive')
+                ->assertJsonCount(0, 'matches')->assertJsonPath('manage_url', null);
+            $this->postJson($create, $body)->assertUnprocessable()->assertJsonPath('status', 'inactive');
+            $this->actingAs($this->user($shop, 'pos_admin'), $guard)
+                ->postJson($resolve, $body)->assertOk()
+                ->assertJsonPath('manage_url', route($guard.'.customers', ['q' => $inactive->phone], false));
+            $one = $this->customer($shop, 'One', '+92 300 0000058');
+            $this->postJson($resolve, $body)->assertOk()->assertJsonPath('status', 'ambiguous')
+                ->assertJsonCount(1, 'matches')->assertJsonPath('matches.0.id', $one->id);
+            $this->customer($shop, 'Two', '0300-0000058');
+            $three = $this->customer($shop, 'Three', '03000000058');
+            $this->postJson($create, $body)->assertUnprocessable()->assertJsonPath('status', 'ambiguous')
+                ->assertJsonCount(3, 'matches')->assertJsonPath('matches.2.id', $three->id);
+            $this->assertFalse($inactive->fresh()->is_active);
+        }
+    }
+
+    public function test_contact_permissions_stale_checks_and_name_only_correction_for_legacy_profiles(): void
+    {
+        $shop = $this->company('FBR scope', 'fbrpos');
+        $customer = $this->customer($shop, 'Original', '03000000058');
+        $contact = route('fbrpos.api.customers.contact', $customer->id);
+        $name = route('fbrpos.api.customers.name', $customer->id);
+        $change = ['name' => 'Updated', 'phone' => '03000000059', 'expected_name' => 'Original', 'expected_phone' => $customer->phone];
+        $this->actingAs($this->user($shop), 'fbrpos')->patchJson($contact, $change)->assertForbidden();
+        $this->patchJson($name, ['name' => 'Updated', 'expected_phone' => '03000000057'])->assertConflict();
+        $admin = $this->user($shop, 'pos_admin');
+        $this->actingAs($admin, 'fbrpos')->patchJson($contact, ['expected_name' => 'Stale'] + $change)->assertConflict();
+        $this->assertSame('Original', $customer->fresh()->name);
+        $this->patchJson($contact, $change)->assertOk()->assertJsonPath('customer.id', $customer->id)
+            ->assertJsonPath('customer.phone', '03000000059');
+        $this->assertDatabaseHas('audit_logs', [
+            'company_id' => $shop->id, 'user_id' => $admin->id, 'entity_id' => $customer->id,
+            'action' => 'pos_customer_contact_changed',
+        ]);
+        $this->patchJson($contact, $change)->assertConflict();
+        $customer->update(['phone' => null]);
+        $cashier = $this->user($shop);
+        $this->actingAs($cashier, 'fbrpos')->patchJson($name, ['name' => 'Name only', 'expected_phone' => null, 'phone' => '03000000050'])
+            ->assertOk()->assertJsonPath('customer.phone', null)->assertJsonPath('customer.name', 'Name only');
+        $event = \App\Models\AuditLog::where('company_id', $shop->id)->where('user_id', $cashier->id)
+            ->where('entity_id', $customer->id)->where('action', 'pos_customer_contact_changed')->sole();
+        $this->assertSame(['name' => 'Updated', 'phone' => null], $event->old_values);
+        $this->assertSame(['name' => 'Name only', 'phone' => null], $event->new_values);
+    }
+
+    public function test_pra_customer_choices_lookup_and_search_count_each_billed_order_once(): void
+    {
+        $shop = $this->company('Single visit');
+        $user = $this->user($shop, 'pos_admin');
+        $customer = $this->customer($shop, 'Delivery', '03000000058');
+        $sale = [
+            'company_id' => $shop->id, 'customer_id' => $customer->id, 'created_by' => $user->id,
+            'customer_name' => $customer->name, 'customer_phone' => $customer->phone,
+            'order_type' => 'delivery', 'status' => 'completed', 'payment_method' => 'cash',
+            'subtotal' => 100, 'tax_amount' => 0, 'total_amount' => 100,
+        ];
+        $bill = \App\Models\PosTransaction::create($sale + [
+            'invoice_number' => 'SINGLE-VISIT', 'invoice_mode' => 'local', 'pra_status' => 'local',
+        ]);
+        \App\Models\RestaurantOrder::create($sale + ['order_number' => 'ONE', 'pos_transaction_id' => $bill->id]);
+        \App\Models\RestaurantOrder::create($sale + ['order_number' => 'TWO', 'pos_transaction_id' => null]);
+        $this->actingAs($user, 'pos')
+            ->postJson('/pos/api/customers/resolve', ['phone' => $customer->phone])
+            ->assertOk()->assertJsonPath('matches.0.total_orders', 2);
+        $this->getJson('/pos/restaurant/api/customer-lookup?phone='.$customer->phone)
+            ->assertOk()->assertJsonPath('stats.total_orders', 2);
+        $this->getJson('/pos/restaurant/api/customer-search?q='.$customer->phone)
+            ->assertOk()->assertJsonPath('customers.0.stats.total_orders', 2);
+        $this->postJson('/pos/api/customers/create', ['phone' => '03000000059'])
+            ->assertOk()->assertJsonPath('customer.name', '03000000059');
+    }
+
     public function test_every_sale_screen_exposes_a_discoverable_name_edit_action(): void
     {
         $pra = file_get_contents(resource_path('views/pos/partials/sale-customer-box.blade.php'));

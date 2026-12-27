@@ -5,7 +5,10 @@ namespace App\Services;
 use App\Exceptions\PosQueuedContactReconciliation;
 use App\Models\AuditLog;
 use App\Models\Company;
+use App\Models\FbrPosTransaction;
 use App\Models\PosCustomer;
+use App\Models\PosTransaction;
+use App\Models\RestaurantOrder;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
@@ -108,6 +111,17 @@ final class PosCustomerPhoneIdentity
         return preg_match('/^[0-9+().\s-]+$/uD', trim($term)) ? preg_replace('/\D+/', '', $term) : '';
     }
 
+    /** Only new writes and exact resolution need a complete number. Keep partial search separate. */
+    public static function completeCheckoutPhone(string $phone): bool
+    {
+        $digits = self::searchDigits($phone);
+        if (strlen($digits) < 10 || strlen($digits) > 15) {
+            return false;
+        }
+        $number = PkPhone::normalize($phone);
+        return $number !== null && (!str_starts_with($number, '923') || strlen($number) === 12);
+    }
+
     /** Bound SQL, portable across the supported MySQL/MariaDB/SQLite drivers. */
     public static function constrain($query, string $column, string $term, bool $partial = true): void
     {
@@ -137,6 +151,58 @@ final class PosCustomerPhoneIdentity
         return $query->orderBy('id')->limit(2)->get();
     }
 
+    public static function activeProfile(PosCustomer $customer): bool
+    {
+        return !array_key_exists('is_active', $customer->getAttributes()) || (bool) $customer->is_active;
+    }
+
+    /** A settled restaurant order with a linked POS bill represents one visit, not two. */
+    public static function unlinkedCompletedOrders(int $companyId)
+    {
+        $orders = RestaurantOrder::where('company_id', $companyId)->where('status', 'completed');
+        if (Schema::hasColumn('restaurant_orders', 'pos_transaction_id')) {
+            $orders->whereNull('pos_transaction_id');
+        }
+        return $orders;
+    }
+
+    /**
+     * Exact, company-scoped checkout choices. Never choose by name, first row or
+     * last digits. Inactive owners block creation but are never selectable.
+     * Unlike automatic lookup (which only needs to detect a second owner), the
+     * cashier must be able to choose the third or later matching active owner.
+     */
+    public static function checkoutChoices(int $companyId, string $phone, bool $fbr): array
+    {
+        $query = PosCustomer::where('company_id', $companyId);
+        self::constrain($query, 'phone', $phone, false);
+        $owners = $query->orderBy('id')->get();
+        if ($owners->isEmpty()) {
+            return ['status' => 'available', 'matches' => []];
+        }
+        $active = $owners->filter(fn ($owner) => self::activeProfile($owner));
+        if ($active->isEmpty()) {
+            return ['status' => 'inactive', 'matches' => []];
+        }
+
+        // Same completed-order scopes as the respective POS customer lookups,
+        // aggregated by ID so shared phone numbers never pool their histories.
+        $counts = static fn ($rows) => $rows->whereIn('customer_id', $active->modelKeys())
+            ->selectRaw('customer_id, COUNT(*) as visits')->groupBy('customer_id')
+            ->pluck('visits', 'customer_id');
+        $model = $fbr ? FbrPosTransaction::class : PosTransaction::class;
+        $bills = $counts($model::where('company_id', $companyId)->where('status', 'completed'));
+        $orders = $fbr ? [] : $counts(self::unlinkedCompletedOrders($companyId));
+
+        return [
+            'status' => $owners->count() === 1 ? 'matched' : 'ambiguous',
+            'matches' => $active->values()->map(fn (PosCustomer $owner) => [
+                ...$owner->only(['id', 'name', 'phone', 'address']),
+                'total_orders' => (int) ($bills[$owner->id] ?? 0) + (int) ($orders[$owner->id] ?? 0),
+            ])->all(),
+        ];
+    }
+
     /** Keep inactive owners in the ambiguity check. Older schemas lack the flag. */
     public static function automaticMatchBlock(\Illuminate\Database\Eloquent\Collection $matches): ?string
     {
@@ -144,7 +210,7 @@ final class PosCustomerPhoneIdentity
             return 'ambiguous';
         }
         $customer = $matches->first();
-        if ($customer && array_key_exists('is_active', $customer->getAttributes()) && !$customer->is_active) {
+        if ($customer && !self::activeProfile($customer)) {
             return 'inactive';
         }
 

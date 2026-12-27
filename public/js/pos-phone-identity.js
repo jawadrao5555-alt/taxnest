@@ -13,6 +13,43 @@
     }
     root.TNPosPhone = {
         canonical,
+        validContact(raw) {
+            const phone = String(raw || '').trim(), n = digits(phone), key = canonical(phone);
+            return /^[0-9+().\s-]+$/.test(phone) && n.length >= 10 && n.length <= 15
+                && !!key && (!key.startsWith('923') || key.length === 12);
+        },
+        // An explicit saved ID wins over a matching name, or a shared family number.
+        canSwitch(ui, next) {
+            const active = ui.selectedCustomer;
+            if (ui.submitting || ui.payAttemptUuid || ui.holdAttemptUuid) {
+                ui.showToast(root.TXT.customer_contact_changed, 'error');
+                return false;
+            }
+            if (!active || (active.id && String(active.id) === String(next?.id))) return true;
+            const label = row => [row?.name, row?.phone, row?.address].filter(Boolean).join(' · ');
+            return root.confirm([ui.replaceCustomerText || root.TXT.replace_order_customer,
+                label(active), '→ ' + (label(next) || root.TXT.walk_in_customer)].join('\n'));
+        },
+        clearPicker(ui) {
+            if (ui.customerLookupTimer) clearTimeout(ui.customerLookupTimer);
+            if (ui.pickerSearchTimer) clearTimeout(ui.pickerSearchTimer);
+            ui.customerLookupResult = null;
+            ui.pickerServerResults = null;
+            ui.customerSearch = '';
+            ui.showCustomerPicker = false;
+            ui.showQuickAdd = false;
+            ui.quickCustomerPhone = ui.quickCustomerName = ui.quickCustomerAddress = '';
+            ui.pickerRevision = (ui.pickerRevision || 0) + 1;
+        },
+        refreshStats(ui, customer, url) {
+            ui.customerStats = null;
+            if (!customer?.id || !customer.phone) return;
+            const phone = customer.phone;
+            this.lookupCaller(url, phone).then(data => {
+                if (ui.selectedCustomer === customer && customer.phone === phone &&
+                    data && Number(data.customer.id) === Number(customer.id)) ui.customerStats = data.stats || null;
+            });
+        },
         verifiedCallerMatch(event) {
             const phone = canonical(event?.phone);
             const match = event?.match;

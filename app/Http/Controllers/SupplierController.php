@@ -83,14 +83,22 @@ class SupplierController extends Controller
     public function destroy($id)
     {
         $companyId = auth()->user()->company_id;
-        $supplier = Supplier::where('company_id', $companyId)->findOrFail($id);
+        return DB::transaction(function () use ($companyId, $id) {
+            // Distribution posts take the same supplier lock before creating a document.
+            $supplier = Supplier::where('company_id', $companyId)->lockForUpdate()->findOrFail($id);
 
-        if ($supplier->purchaseOrders()->exists()) {
-            return redirect()->route('suppliers.index')->with('error', 'Cannot delete supplier with existing purchase orders.');
-        }
+            if ($supplier->purchaseOrders()->exists()) {
+                return redirect()->route('suppliers.index')->with('error', 'Cannot delete supplier with existing purchase orders.');
+            }
 
-        $supplier->delete();
-        return redirect()->route('suppliers.index')->with('success', 'Supplier deleted.');
+            if (DB::table('distribution_purchase_documents')->where('company_id', $companyId)
+                ->where('supplier_id', $supplier->id)->exists()) {
+                return redirect()->route('suppliers.index')->with('error', 'Cannot delete a supplier with Distribution purchase history.');
+            }
+
+            $supplier->delete();
+            return redirect()->route('suppliers.index')->with('success', 'Supplier deleted.');
+        }, 3);
     }
 
     public function purchaseOrders(Request $request)

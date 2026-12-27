@@ -33,6 +33,7 @@ Route::middleware(['health.module:lab', 'health.can:lab.view'])->group(function 
         });
 
         Route::middleware('health.can:lab.catalogue.manage')->group(function () {
+            Route::post('/transfer/inactive-test', [LabTransferController::class, 'catalogue'])->name('transfer.catalogue');
             Route::get('/collection-centres', [HealthLabCollectionCentreController::class, 'index'])->name('collection-centres');
             Route::post('/collection-centres', [HealthLabCollectionCentreController::class, 'store'])->name('collection-centres.store');
             Route::get('/collection-centres/{centre}/edit', [HealthLabCollectionCentreController::class, 'edit'])->whereNumber('centre')->name('collection-centres.edit');

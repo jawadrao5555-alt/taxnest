@@ -832,6 +832,10 @@ Route::middleware('auth')->group(function () {
     Route::get('/inventory/product/{productId}/movements', [InventoryController::class, 'productMovements'])->name('inventory.product-movements');
     Route::get('/api/inventory/stock/{productId}', [InventoryController::class, 'apiStockCheck'])->name('api.inventory.stock-check');
 
+    if (app()->environment(['local', 'testing'])) {
+        Route::match(['get', 'post'], '/suppliers/{supplier}/distribution', \App\Http\Controllers\DistributionPurchaseController::class)
+            ->whereNumber('supplier')->middleware('role:company_admin')->name('distribution.purchase');
+    }
     Route::get('/suppliers', [SupplierController::class, 'index'])->name('suppliers.index');
     Route::post('/suppliers', [SupplierController::class, 'store'])->name('suppliers.store');
     Route::put('/suppliers/{id}', [SupplierController::class, 'update'])->name('suppliers.update');

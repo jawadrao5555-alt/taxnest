@@ -83,11 +83,13 @@ class AgentCoreSnapshotTest extends TestCase
             ['id' => 2, 'name' => 'Two', 'agent_api_key' => 'key-two', 'agent_enabled' => 1, 'agent_core_enabled' => 1, 'created_at' => now(), 'updated_at' => now()],
         ]);
         foreach ([1, 2] as $id) {
+            // The permission version must use the same second stored on the user.
+            $userTimestamp = now()->startOfSecond();
             DB::table('users')->insert(['id' => $id, 'company_id' => $id, 'name' => "User $id", 'role' => 'company_admin',
-                'is_active' => 1, 'created_at' => now(), 'updated_at' => now()]);
+                'is_active' => 1, 'created_at' => $userTimestamp, 'updated_at' => $userTimestamp]);
             DB::table('pos_agent_devices')->insert(['company_id' => $id, 'device_uid' => "device-$id",
                 'last_seen_at' => now(), 'created_at' => now(), 'updated_at' => now()]);
-            $version = hash('sha256', implode('|', [now()->getTimestamp(), 1, 'company_admin']));
+            $version = hash('sha256', implode('|', [$userTimestamp->getTimestamp(), 1, 'company_admin']));
             DB::table('agent_core_scope_leases')->insert(['id' => $id, 'company_id' => $id, 'device_uid' => "device-$id",
                 'branch_id' => 10 + $id, 'user_id' => $id, 'token_hash' => hash('sha256', "token-$id"),
                 'allowed_actions' => json_encode(['*']), 'permission_version' => $version, 'expires_at' => now()->addHour(),
@@ -361,6 +363,18 @@ class AgentCoreSnapshotTest extends TestCase
             $import->mustRun();
             $this->assertSame('ordered', trim($import->getOutput()));
         });
+    }
+
+    public function test_snapshot_rejects_a_permission_version_one_second_out_of_date(): void
+    {
+        $read = fn () => $this->withToken('key-one')->postJson('/api/agent/v2/snapshot', [
+            'device_uid' => 'device-1', 'branch_id' => 11, 'lease_id' => 1, 'lease_token' => 'token-1',
+        ]);
+        $read()->assertOk();
+        $user = DB::table('users')->where('company_id', 1)->where('id', 1);
+        $updated = \Illuminate\Support\Carbon::parse((clone $user)->value('updated_at'));
+        $user->update(['updated_at' => $updated->addSecond()]);
+        $read()->assertForbidden()->assertJsonPath('error', 'snapshot_scope_denied');
     }
 
     public function test_snapshot_refuses_cross_tenant_lease_and_stale_heartbeat(): void

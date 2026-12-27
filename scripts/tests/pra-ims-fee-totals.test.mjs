@@ -36,3 +36,31 @@ test('held-order payment modal includes the same single fee',()=>{
  assert.equal(ui.heldOrderEstimate('cash'),117);assert.equal(ui.heldOrderEstimate('card'),106);
  ui.saveAsProvisional=true;assert.equal(ui.heldOrderEstimate('cash'),116);
 });
+
+test('Tax Cards preview matches independent integer rounding for both tenders and all three modes', () => {
+ const blade = fs.readFileSync(new URL('../../resources/views/pos/customize.blade.php', import.meta.url), 'utf8');
+ const start = blade.indexOf('get taxInc()');
+ const end = blade.indexOf(', fmt(n)', start);
+ assert.ok(start >= 0 && end > start);
+ const preview = vm.runInNewContext('({' + blade.slice(start, end) + '})');
+ const rounded = (a, b) => Number((BigInt(a) + BigInt(b) / 2n) / BigInt(b));
+ let comparisons = 0;
+ for (const [cash, card] of [[1600,800],[0,800],[800,800],[800,1600],[1625,750],[1600,0]]) {
+  for (const mode of ['exclusive','inclusive','inclusive_card_save']) {
+   for (const cents of [0,1,50,9999,59000,99950,100000,1234567]) {
+    Object.assign(preview, {taxMode:mode, cashRate:cash/100, calcPrice:(cents/100).toFixed(2)});
+    for (const rate of [cash,card]) {
+     const exclusive = mode === 'exclusive';
+     const reprice = mode === 'inclusive_card_save' && cash > 0 && cash !== rate;
+     const divisor = 10000 + (reprice ? cash : rate);
+     const tax = exclusive ? 100 * rounded(cents * rate, 1000000) : rounded(cents * rate, divisor);
+     const base = exclusive ? cents : reprice ? rounded(cents * 10000, divisor) : cents - tax;
+     const result = preview.calc(rate/100);
+     assert.deepEqual([result.base,result.tax,result.total], [base/100,tax/100,rounded(base+tax,100)]);
+     comparisons++;
+    }
+   }
+  }
+ }
+ assert.equal(comparisons,288);
+});

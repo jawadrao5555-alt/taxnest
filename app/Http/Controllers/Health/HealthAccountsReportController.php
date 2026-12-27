@@ -229,7 +229,8 @@ class HealthAccountsReportController extends HealthPanelController
         $companyId = (int) $this->company()->id;
         $asAt = $request->query('as_at') ?: now()->toDateString();
 
-        $report = HealthAccountingReportService::receivablesAging($companyId, $asAt, $this->filters($request));
+        $filters = $this->filters($request);
+        $report = HealthAccountingReportService::receivablesAging($companyId, $asAt, $filters);
 
         if ($request->query('export') === 'csv') {
             return HealthAccountingReportService::csv(
@@ -245,6 +246,7 @@ class HealthAccountsReportController extends HealthPanelController
         return view('health.accounts.reports.receivables', [
             'report' => $report,
             'asAt' => $asAt,
+            'extra' => array_intersect_key($filters, ['department_id' => true]),
             'branches' => $this->branches(),
         ]);
     }
@@ -268,6 +270,7 @@ class HealthAccountsReportController extends HealthPanelController
         return view('health.accounts.reports.payables', [
             'report' => $report,
             'asAt' => $asAt,
+            'branches' => $this->branches(),
         ]);
     }
 
@@ -394,12 +397,13 @@ class HealthAccountsReportController extends HealthPanelController
             ? $request->query('dimension')
             : 'department';
 
+        $filters = $this->filters($request);
         $report = HealthAccountingReportService::dimensionProfit(
             $companyId,
             $dimension,
             $from,
             $to,
-            $this->filters($request)
+            $filters
         );
 
         if ($request->query('export') === 'csv') {
@@ -414,6 +418,7 @@ class HealthAccountsReportController extends HealthPanelController
         return view('health.accounts.reports.profitability', [
             'report' => $report,
             'dimension' => $dimension,
+            'selection' => array_intersect_key($filters, array_flip(['branch_id', 'department_id', 'doctor_id'])),
             'from' => $from,
             'to' => $to,
         ]);

@@ -2839,4 +2839,53 @@ class HealthAccountsSettlementsTest extends TestCase
             round(Ledger::accountBalance($this->companyId(), $this->accountId(Chart::CASH)), 2)
         );
     }
+
+    public function test_payables_apply_keeps_the_selected_accessible_branch(): void
+    {
+        [, $branch] = $this->branchConfinedAccountant();
+        $this->actingAs($this->owner->fresh(), HealthPanel::GUARD);
+        $this->get('/health/accounts/reports/payables?branch_id='.$branch->id)
+            ->assertOk()
+            ->assertSee('name="branch_id"', false)
+            ->assertSee('<option value="'.$branch->id.'" selected', false);
+    }
+
+    public function test_receivables_apply_preserves_department_without_exposing_scope_lists(): void
+    {
+        [$mine, $other, $accountant] = $this->departmentConfinedAccountant();
+        $this->actingAs($accountant, HealthPanel::GUARD);
+        $url = '/health/accounts/reports/receivables?department_id=';
+        $this->get($url.$mine->id)->assertOk()
+            ->assertSee('name="department_id" value="'.$mine->id.'"', false)
+            ->assertDontSee('name="department_ids', false);
+        $this->get($url.$other->id)->assertForbidden();
+    }
+
+    public function test_profitability_apply_and_csv_keep_the_displayed_period_and_scope_across_month_end(): void
+    {
+        [$ward, , , $branch] = $this->departmentConfinedAccountant();
+        $this->actingAs($this->owner->fresh(), HealthPanel::GUARD);
+        $this->travelTo(now()->endOfMonth()->setTime(23, 58));
+        $from = now()->startOfMonth()->toDateString();
+        $to = now()->toDateString();
+        $scope = [
+            'branch_id' => $branch->id,
+            'department_id' => $ward->id,
+            'doctor_id' => $this->doctor->id,
+        ];
+        $url = '/health/accounts/reports/profitability';
+        $page = $this->get($url.'?'.http_build_query($scope + ['dimension' => 'doctor']))->assertOk();
+        foreach ($scope as $key => $value) {
+            $page->assertSee('type="hidden" name="'.$key.'" value="'.$value.'"', false);
+        }
+        $this->assertSame(1, preg_match('~href="([^"]*/reports/profitability\?[^"]*export=csv[^"]*)"~', $page->getContent(), $match));
+        $link = html_entity_decode($match[1], ENT_QUOTES, 'UTF-8');
+        parse_str(parse_url($link, PHP_URL_QUERY), $query);
+        foreach ($scope + ['dimension' => 'doctor', 'from' => $from, 'to' => $to] as $key => $value) {
+            $this->assertSame((string) $value, $query[$key]);
+        }
+        $this->travel(5)->minutes();
+        $this->get($link)->assertOk()->assertDownload("doctor-profitability-{$from}-{$to}.csv");
+        $this->travelBack();
+    }
 }

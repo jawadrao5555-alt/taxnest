@@ -29,7 +29,7 @@
                 </span>
                 <div class="flex items-center gap-2 flex-shrink-0">
                     <span class="inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-bold bg-red-100 text-red-700 dark:bg-red-900/40 dark:text-red-400">0</span>
-                    <a href="{{ route('pos.inventory.adjust') }}?product_id={{ $item->product_id }}" class="text-xs text-purple-600 hover:text-purple-800 font-bold transition">{{ __('pos.restock') }}</a>
+                    <a href="{{ route('pos.inventory.adjust') }}?product_id={{ $item->product_id }}{{ $item->branch_id ? '&branch_id=' . $item->branch_id : '' }}" class="text-xs text-purple-600 hover:text-purple-800 font-bold transition">{{ __('pos.restock') }}</a>
                 </div>
             </div>
             @endforeach

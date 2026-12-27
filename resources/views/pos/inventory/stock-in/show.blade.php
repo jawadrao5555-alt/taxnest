@@ -27,7 +27,7 @@
             @csrf
             <button type="submit" class="px-4 py-2 text-xs font-semibold rounded-xl bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700">{{ __('pos.stock_in_rematch') }}</button>
         </form>
-        <form method="POST" action="{{ route('pos.inventory.stock-in.cancel', $batch->id) }}" onsubmit="return confirm(@json(__('pos.stock_in_cancel_confirm')))">
+        <form method="POST" action="{{ route('pos.inventory.stock-in.cancel', $batch->id) }}" data-confirm="{{ __('pos.stock_in_cancel_confirm') }}" onsubmit="return window.confirm(this.dataset.confirm)">
             @csrf
             <button type="submit" class="px-4 py-2 text-xs font-semibold rounded-xl bg-white dark:bg-gray-800 border border-red-200 text-red-700">{{ __('pos.stock_in_cancel') }}</button>
         </form>
@@ -47,7 +47,7 @@
             {{ __('pos.stock_in_save_supplier_code') }}
         </label>
         <button type="submit" class="ml-auto inline-flex items-center px-5 py-2.5 bg-teal-600 hover:bg-teal-700 text-white text-sm font-semibold rounded-xl" {{ $readyCount < 1 ? 'disabled' : '' }}>
-            {{ __('pos.stock_in_post') }} ({{ $readyCount }})
+            {{ __('pos.stock_in_post') }} (<span data-stock-in-count>{{ $readyCount }}</span>)
         </button>
     </form>
     @endif
@@ -127,4 +127,21 @@
         </table>
     </div>
 </div>
+<script>
+(() => {
+    const form = document.getElementById('stock-in-post');
+    if (!form) return;
+    const label = form.querySelector('[data-stock-in-count]');
+    const button = label.closest('button');
+    const rows = Array.from(form.elements).filter(field => field.name === 'selected[]' && field.type === 'checkbox');
+    function refreshCount() {
+        const count = rows.filter(row => row.checked && !row.disabled).length;
+        label.textContent = String(count);
+        button.disabled = count === 0;
+    }
+    rows.forEach(row => row.addEventListener('change', refreshCount));
+    window.addEventListener('pageshow', refreshCount);
+    refreshCount();
+})();
+</script>
 </x-pos-layout>

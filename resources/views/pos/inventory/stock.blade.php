@@ -75,7 +75,32 @@
                         $maxLevel = max($stock->min_stock_level * 2, $stock->quantity, 1);
                         $barPct = min(($stock->quantity / $maxLevel) * 100, 100);
                     @endphp
-                    <tr class="hover:bg-gray-50/80 dark:hover:bg-gray-800/30 transition group">
+                    <tr x-data="{
+                        editing: false, saving: false, failed: false, updated: false,
+                        saved: {{ $stock->min_stock_level }}, minLevel: {{ $stock->min_stock_level }},
+                        async saveMinimum() {
+                            if (this.saving || !this.editing) return;
+                            this.saving = true;
+                            this.updated = false;
+                            this.failed = false;
+                            try {
+                                const response = await fetch('/pos/inventory/min-stock', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': document.querySelector('meta[name=csrf-token]')?.content || '', 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, body: JSON.stringify({ product_id: {{ $stock->product_id }}, min_stock_level: this.minLevel, branch_id: {{ $stock->branch_id ? (int) $stock->branch_id : 'null' }} }) });
+                                if (!response.ok) throw new Error();
+                                const result = await response.json();
+                                const value = result?.min_stock_level;
+                                if (result?.success !== true || !['string', 'number'].includes(typeof value)
+                                    || !String(value).trim() || !Number.isFinite(Number(value)) || Number(value) < 0
+                                    || !String(this.minLevel).trim() || Number(value) !== Number(this.minLevel)) throw new Error();
+                                this.saved = this.minLevel = Number(value);
+                                this.updated = true;
+                                this.editing = false;
+                            } catch {
+                                this.failed = true;
+                            } finally {
+                                this.saving = false;
+                            }
+                        }
+                    }" class="hover:bg-gray-50/80 dark:hover:bg-gray-800/30 transition group">
                         <td class="px-5 py-4">
                             <div class="flex items-center gap-2.5">
                                 <div class="w-2 h-2 rounded-full {{ $stock->quantity <= 0 ? 'bg-red-500' : ($stock->isLowStock() ? 'bg-amber-500 animate-pulse' : 'bg-emerald-500') }}"></div>
@@ -98,25 +123,27 @@
                                 <span class="text-[10px] font-bold {{ $barPct < 25 ? 'text-red-500' : ($barPct < 50 ? 'text-amber-500' : 'text-gray-400') }}">{{ round($barPct) }}%</span>
                             </div>
                         </td>
-                        <td class="px-5 py-4 text-right text-gray-600 dark:text-gray-400 hidden sm:table-cell">{{ number_format($stock->min_stock_level, 0) }}</td>
+                        <td x-text="saved.toLocaleString('en-US', {maximumFractionDigits: 0})" class="px-5 py-4 text-right text-gray-600 dark:text-gray-400 hidden sm:table-cell">{{ number_format($stock->min_stock_level, 0) }}</td>
                         <td class="px-5 py-4 text-right text-gray-600 dark:text-gray-400 hidden lg:table-cell">PKR {{ number_format($stock->avg_purchase_price, 2) }}</td>
                         <td class="px-5 py-4 text-right font-medium text-gray-900 dark:text-white hidden md:table-cell">PKR {{ number_format($stock->quantity * $stock->avg_purchase_price, 0) }}</td>
                         <td class="px-5 py-4 text-center">
                             <span class="inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-bold {{ $statusClass }}">{{ $statusText }}</span>
                         </td>
-                        <td class="px-5 py-4 text-right hidden sm:table-cell" x-data="{ editing: false, minLevel: {{ $stock->min_stock_level }}, saving: false }">
+                        <td class="px-5 py-4 text-right hidden sm:table-cell">
                             <template x-if="!editing">
-                                <button @click="editing = true" class="text-xs text-purple-600 hover:text-purple-800 font-semibold transition">{{ __('pos.edit') }}</button>
+                                <button @click="minLevel = saved; editing = true" class="text-xs text-purple-600 hover:text-purple-800 font-semibold transition">{{ __('pos.edit') }}</button>
                             </template>
                             <template x-if="editing">
                                 <div class="flex items-center justify-end gap-1">
-                                    <input type="number" x-model="minLevel" min="0" step="1" class="w-20 rounded-lg border border-gray-200 dark:border-gray-600 bg-gray-50 dark:bg-gray-800 text-sm px-2 py-1.5 text-right focus:ring-2 focus:ring-purple-500">
-                                    <button @click="saving = true; fetch('/pos/inventory/min-stock', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-CSRF-TOKEN': document.querySelector('meta[name=csrf-token]')?.content || '', 'Accept': 'application/json', 'X-Requested-With': 'XMLHttpRequest' }, body: JSON.stringify({ product_id: {{ $stock->product_id }}, min_stock_level: minLevel, branch_id: {{ $stock->branch_id ? (int) $stock->branch_id : 'null' }} }) }).then(r => r.json()).then(d => { saving = false; editing = false; }).catch(() => { saving = false; })" :disabled="saving" class="px-2.5 py-1.5 bg-purple-600 hover:bg-purple-700 text-white text-xs rounded-lg transition font-semibold">
+                                    <input type="number" :disabled="saving" x-model="minLevel" min="0" step="1" class="w-20 rounded-lg border border-gray-200 dark:border-gray-600 bg-gray-50 dark:bg-gray-800 text-sm px-2 py-1.5 text-right focus:ring-2 focus:ring-purple-500">
+                                    <button @click="saveMinimum()" :disabled="saving" class="px-2.5 py-1.5 bg-purple-600 hover:bg-purple-700 text-white text-xs rounded-lg transition font-semibold">
                                         <span x-text="saving ? '...' : @js(__('pos.save_btn'))"></span>
                                     </button>
-                                    <button @click="editing = false" class="px-2.5 py-1.5 bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 text-xs rounded-lg hover:bg-gray-200 dark:hover:bg-gray-600 transition">X</button>
+                                    <button :disabled="saving" @click="if (!saving) { minLevel = saved; failed = false; editing = false }" class="px-2.5 py-1.5 bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 text-xs rounded-lg hover:bg-gray-200 dark:hover:bg-gray-600 transition">X</button>
                                 </div>
                             </template>
+                            <span x-cloak x-show="failed" role="alert">{{ __('Save unconfirmed. Check the stock list before retrying.') }}</span>
+                            <span x-cloak x-show="updated && !editing" role="status">{{ __('Saved. Refresh to update stock indicators.') }}</span>
                         </td>
                     </tr>
                     @empty

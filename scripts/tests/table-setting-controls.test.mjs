@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {launchLocalBrowser} from '../lib/local-browser.mjs';
+import './inventory-controls.test.mjs';
+import './pra-stock-threshold-dialog.cjs';
 const source=readFileSync(new URL('../../resources/views/pos/restaurant/table-management.blade.php',import.meta.url),'utf8');
 const css=source.match(/<style>([\s\S]*?)<\/style>/)[1];
 const labels=[...source.matchAll(/<label class="tn-table-setting-control">([\s\S]*?)<\/label>/g)].map(x=>x[0].replace(/{{[\s\S]*?}}/g,'').replace(/@csrf/g,'').replace(/onchange="[^"]*"/g,''));

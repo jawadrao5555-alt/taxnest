@@ -390,6 +390,49 @@ class HotelCategoryNativeUiTest extends TestCase
         $this->assertStringNotContainsString('>checked_in<', $html);
     }
 
+    public function test_booking_uses_the_selected_guest_identity_independently_of_the_payer(): void
+    {
+        $company = $this->company();
+        $owner = $this->owner($company);
+        $guest = \App\Models\PosCustomer::create([
+            'company_id' => $company->id, 'name' => 'Saved fixture',
+            'phone' => '03000000011', 'cnic' => '1111111111111', 'is_active' => true,
+        ]);
+        $payer = \App\Models\PosCustomer::create([
+            'company_id' => $company->id, 'name' => 'Payer fixture',
+            'phone' => '03000000022', 'cnic' => '2222222222222', 'is_active' => true,
+        ]);
+        $this->actingAs($owner, 'pos');
+        foreach ([false, true] as $recent) {
+            $room = app(HotelStayService::class)->createRoom((int) $company->id, [
+                'room_number' => $recent ? '302' : '301', 'capacity' => 2, 'rate_amount' => 5000,
+            ]);
+            $guestId = $recent ? null : $guest->id;
+            $expectedCnic = $recent ? '3333333333333' : $guest->cnic;
+            $name = $recent ? 'Recent fixture' : $guest->name;
+            $phone = $recent ? '03000000033' : $guest->phone;
+            $response = $this->post(route('pos.hotel.stays.store'), [
+                'room_id' => $room->id, 'check_in_date' => now()->addDay()->toDateString(),
+                'check_out_date' => now()->addDays(2)->toDateString(), 'rate_amount' => 5000,
+                'guest_customer_id' => $guestId ?? '', 'payer_customer_id' => $payer->id,
+                'guest_name' => $name, 'guest_phone' => $phone,
+                'guest_cnic' => $recent ? $expectedCnic : '',
+            ]);
+            $response->assertSessionHasNoErrors();
+            $stay = HotelStay::where('company_id', $company->id)->where('room_id', $room->id)->firstOrFail();
+            $response->assertRedirect(route('pos.hotel.stays.show', $stay->id));
+            $this->assertDatabaseHas('hotel_stays', [
+                'id' => $stay->id, 'company_id' => $company->id, 'guest_customer_id' => $guestId,
+                'payer_customer_id' => $payer->id, 'guest_cnic' => $expectedCnic,
+                'guest_name' => $name, 'guest_phone' => $phone,
+            ]);
+            $this->assertDatabaseHas('hotel_stay_guests', [
+                'company_id' => $company->id, 'stay_id' => $stay->id, 'is_primary' => true,
+                'customer_id' => $guestId, 'cnic' => $expectedCnic, 'name' => $name, 'phone' => $phone,
+            ]);
+        }
+    }
+
     public function test_walk_in_opens_review_popup_and_bills_allow_explicit_reprint_without_exposing_other_tenants(): void
     {
         $company = $this->company();

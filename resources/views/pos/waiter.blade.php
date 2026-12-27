@@ -1679,6 +1679,7 @@ function waiterApp() {
                 // Reuse the exact same occupied-tile action flow as the table picker.
                 this.tableActionFor = t;
             } else {
+                this.orderType = 'dine_in';
                 this.pickTable(t);   // sets selectedTable, closes picker (showTables)
             }
             // In both cases reveal the product grid so the waiter can add items.

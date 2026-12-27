@@ -1,3 +1,4 @@
+import '../../tests/Browser/pos-receipt-invalid-margin.cjs';
 import test from 'node:test';import assert from 'node:assert/strict';import {readFileSync} from 'node:fs';import {execFileSync} from 'node:child_process';import {launchLocalBrowser} from '../lib/local-browser.mjs';
 const php=process.env.PHP_BINARY||'php';
 const css=(style,paper)=>execFileSync(php,['-n','-r',`require 'app/Support/PosReceiptTypography.php';echo App\\Support\\PosReceiptTypography::css(json_decode($argv[1],true),$argv[2]);`,JSON.stringify(style),paper],{encoding:'utf8'});

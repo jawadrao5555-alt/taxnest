@@ -64,13 +64,12 @@ class PosLocalBillsController extends Controller
         return $query;
     }
 
-    public function index(Request $request)
+    private function filteredQuery(int $companyId, Request $request)
     {
-        $companyId = app('currentCompanyId');
-
         $query = $this->baseQuery($companyId);
 
-        if ($q = trim((string) $request->input('q', ''))) {
+        $q = trim((string) $request->input('q', ''));
+        if ($q !== '') {
             $query->where(function ($w) use ($q) {
                 $w->where('invoice_number', 'like', "%{$q}%")
                   ->orWhere('customer_name', 'like', "%{$q}%")
@@ -89,6 +88,15 @@ class PosLocalBillsController extends Controller
         if ($cashier = $request->input('cashier')) {
             $query->where('created_by', $cashier);
         }
+
+        return $query;
+    }
+
+    public function index(Request $request)
+    {
+        $companyId = app('currentCompanyId');
+
+        $query = $this->filteredQuery($companyId, $request);
 
         $bizToday = \App\Services\PosBusinessDay::current($companyId);
         $stats = [
@@ -149,16 +157,8 @@ class PosLocalBillsController extends Controller
     public function exportCsv(Request $request): StreamedResponse
     {
         $companyId = app('currentCompanyId');
-        $query = $this->baseQuery($companyId);
-
-        if ($from = $request->input('from')) {
-            $query->where('business_date', '>=', $from);
-        }
-        if ($to = $request->input('to')) {
-            $query->where('business_date', '<=', $to);
-        }
-
-        $bills = $query->with('creator')->orderBy('created_at', 'desc')->get();
+        $bills = $this->filteredQuery($companyId, $request)->with('creator')
+            ->orderByDesc('created_at')->orderByDesc('id')->get();
         $filename = 'local-bills-' . now()->format('Ymd-His') . '.csv';
 
         return response()->streamDownload(function () use ($bills) {

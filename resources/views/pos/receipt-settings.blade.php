@@ -457,7 +457,7 @@
     <details class="mt-4 text-sm"><summary class="cursor-pointer">Saved print settings</summary>
     @include('pos.partials.saved-print-summary')
     </details>
-    <script src="/js/pos-print-design-preview.js?v=20261031-b03-inline2" defer></script>
+    <script src="/js/pos-print-design-preview.js?v=20261031-b03-inline2-margin-focus" defer></script>
 @endif
 </div>
 </x-pos-layout>

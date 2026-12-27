@@ -2073,7 +2073,7 @@ window.addEventListener('popstate', function() {
                                                 <span class="text-xs font-black" x-text="'T-' + t.table_number"></span>
                                                 <span class="text-[10px] font-bold whitespace-nowrap" :class="boardTileUrgent(t) ? 'animate-pulse' : ''" x-text="(boardTileUrgent(t) ? '⚠ ' : '') + boardTileTime(t)"></span>
                                             </span>
-                                            <span class="block text-[10px] truncate font-medium opacity-90" x-text="boardTileSub(t)"></span>
+                                            <span class="block" :class="t.order ? 'text-sm font-bold tabular-nums whitespace-normal' : 'text-[10px] truncate font-medium opacity-90'" style="overflow-wrap:anywhere;" x-text="boardTileSub(t)"></span>
                                         </button>
                                     </template>
                                 </div>
@@ -2298,7 +2298,7 @@ window.addEventListener('popstate', function() {
                                         <span>
                                             {{-- ZFC issue #10b: "Order Tayyar" misled — order is only PUNCHED, not ready. --}}
                                             <span class="inline-block text-[9px] font-bold text-white bg-purple-600 rounded-full px-1.5 py-px animate-pulse">{{ __('pos.new_order') }}</span>
-                                            <span class="block text-[9px] text-purple-600 dark:text-purple-300 font-medium truncate" x-text="incomingForTable(t).waiter + ' • Rs ' + Math.round(incomingForTable(t).total_amount).toLocaleString()"></span>
+                                            <span class="block text-sm font-bold tabular-nums whitespace-normal text-purple-600 dark:text-purple-300" style="overflow-wrap:anywhere;" x-text="incomingForTable(t).waiter + ' • Rs ' + Math.round(incomingForTable(t).total_amount).toLocaleString()"></span>
                                              <span class="block text-[9px] text-purple-500 dark:text-purple-300 font-bold" x-text="elapsedSince(incomingForTable(t).created_at || t.occupied_since)"></span>
                                         </span>
                                     </template>
@@ -2311,7 +2311,7 @@ window.addEventListener('popstate', function() {
                                                  surfaces aapas mein mutazad thay aur cashier ko har table
                                                  kholni parti thi. Ab dono ek hi formula par hain. --}}
                                             <p x-show="!t.order" class="text-[10px] text-gray-400" x-text="t.seats + window.TXT.sfx_seats"></p>
-                                            <span x-show="t.order" class="block text-[9px] font-bold text-red-600 dark:text-red-300 truncate" x-text="tableOrderLine(t)"></span>
+                                            <span x-show="t.order" class="block text-sm font-bold tabular-nums whitespace-normal text-red-600 dark:text-red-300" style="overflow-wrap:anywhere;" x-text="tableOrderLine(t)"></span>
                                             <span x-show="t.status === 'occupied'" class="text-[9px] text-red-500 font-medium" x-text="window.TXT.occupied_word + (elapsedSince(t.occupied_since) ? ' • ' + elapsedSince(t.occupied_since) : '')"></span>
                                             <span x-show="t.status === 'reserved'" class="text-[9px] text-amber-600 font-medium" x-text="window.TXT.reserved_word + (elapsedSince(t.locked_at) ? ' • ' + elapsedSince(t.locked_at) : '')"></span>
                                         </span>

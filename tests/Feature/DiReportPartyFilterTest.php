@@ -78,6 +78,7 @@ class DiReportPartyFilterTest extends TestCase
                 $this->assertCount(2, explode("\n", trim($csv)));
             }
         }
+        fwrite(STDERR, __METHOD__ . " assertions completed" . PHP_EOL);
     }
 
     public function test_cleared_dates_resolve_separately_from_literal_zero_party(): void
@@ -95,6 +96,7 @@ class DiReportPartyFilterTest extends TestCase
             ->assertOk()->assertViewHas('fromDate', '2025-12-01')->assertViewHas('toDate', '2025-12-31');
         $this->get(route('reports.tax-summary').'?year=')
             ->assertOk()->assertViewHas('year', 2025);
+        fwrite(STDERR, __METHOD__ . " assertions completed" . PHP_EOL);
     }
 
     public function test_annual_parts_reject_previous_literal_zero_definition_even_when_group_count_is_unchanged(): void
@@ -200,5 +202,6 @@ class DiReportPartyFilterTest extends TestCase
         $this->travel(31)->minutes();
         $this->get($legacy)->assertForbidden();
         $this->get($fresh)->assertForbidden();
+        fwrite(STDERR, __METHOD__ . " assertions completed" . PHP_EOL);
     }
 }

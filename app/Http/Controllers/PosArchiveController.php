@@ -35,18 +35,12 @@ class PosArchiveController extends Controller
         return $query;
     }
 
-    /**
-     * Archive Portal — only accessible by users with pos_role = 'archive_viewer'.
-     * Shows archived local/provisional bills that were moved here at day-close.
-     * Completely isolated from normal POS UI; cashiers/admins cannot see this data.
-     */
-    public function index(Request $request)
+    private function filteredQuery(int $companyId, Request $request)
     {
-        $companyId = app('currentCompanyId');
-
         $query = $this->baseQuery($companyId);
 
-        if ($q = trim((string) $request->input('q', ''))) {
+        $q = trim((string) $request->input('q', ''));
+        if ($q !== '') {
             $query->where(function ($w) use ($q) {
                 $w->where('invoice_number', 'like', "%{$q}%")
                   ->orWhere('customer_name', 'like', "%{$q}%")
@@ -68,6 +62,20 @@ class PosArchiveController extends Controller
         if ($reportId = $request->input('report')) {
             $query->where('archived_by_report_id', $reportId);
         }
+
+        return $query;
+    }
+
+    /**
+     * Archive Portal — only accessible by users with pos_role = 'archive_viewer'.
+     * Shows archived local/provisional bills that were moved here at day-close.
+     * Completely isolated from normal POS UI; cashiers/admins cannot see this data.
+     */
+    public function index(Request $request)
+    {
+        $companyId = app('currentCompanyId');
+
+        $query = $this->filteredQuery($companyId, $request);
 
         $stats = [
             'total' => (clone $query)->count(),
@@ -111,16 +119,8 @@ class PosArchiveController extends Controller
     public function exportCsv(Request $request): StreamedResponse
     {
         $companyId = app('currentCompanyId');
-        $query = $this->baseQuery($companyId);
-
-        if ($from = $request->input('from')) {
-            $query->where('business_date', '>=', $from);
-        }
-        if ($to = $request->input('to')) {
-            $query->where('business_date', '<=', $to);
-        }
-
-        $bills = $query->with('creator')->orderBy('archived_at', 'desc')->get();
+        $bills = $this->filteredQuery($companyId, $request)->with('creator')
+            ->orderByDesc('archived_at')->orderByDesc('id')->get();
         $filename = 'archived-local-bills-' . now()->format('Ymd-His') . '.csv';
 
         return response()->streamDownload(function () use ($bills) {

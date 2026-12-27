@@ -67,6 +67,12 @@
             @endif
         </div>
 
+        @if(!empty($dateWarning))
+            <p role="alert" class="mb-4 text-sm font-semibold text-amber-800 dark:text-amber-300">
+                {{ __('pos.rr_date_fallback', ['date' => $date]) }}
+            </p>
+        @endif
+
         <div class="bg-white dark:bg-gray-900 rounded-xl border border-gray-200 dark:border-gray-700 shadow-sm overflow-hidden">
             <div class="overflow-x-auto">
                 <table class="min-w-full text-sm">

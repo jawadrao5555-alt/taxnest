@@ -43,14 +43,29 @@
                                 <div class="min-w-0">
                                     <p class="font-medium text-gray-900 dark:text-gray-100">{{ $v->title }}</p>
 @if($canManageRelease)
-<details><summary>Accessibility and version metadata</summary>
+@php
+    $retryMetadata = old('_tutorial_metadata_id') === (string) $v->getKey()
+        && $errors->hasAny(['caption_path', 'caption_language', 'transcript', 'release_version', 'reviewed_on', 'superseded']);
+    $metadataValue = static function ($field) use ($v, $retryMetadata) {
+        $value = $retryMetadata ? old($field, $v->{$field}) : $v->{$field};
+        return is_scalar($value) || $value === null ? $value : $v->{$field};
+    };
+@endphp
+<details{{ $retryMetadata ? ' open' : '' }}><summary>Accessibility and version metadata</summary>
+@if($retryMetadata)
+    <ul role="alert" class="text-sm text-red-600">
+        @foreach($errors->all() as $message)
+            <li>{{ $message }}</li>
+        @endforeach
+    </ul>
+@endif
 <form method="POST" action="{{ route('admin.tutorial-videos.metadata', $v->id) }}" class="space-y-2">@csrf
-<label class="block">Local VTT caption path<input name="caption_path" value="{{ $v->caption_path }}" placeholder="/videos/example.vtt"></label>
-<label class="block">Caption language<select name="caption_language"><option value="">Not supplied</option>@foreach(['en','ur'] as $language)<option value="{{ $language }}" @selected($v->caption_language===$language)>{{ $language }}</option>@endforeach</select></label>
-<label class="block">Transcript<textarea name="transcript" maxlength="20000">{{ $v->transcript }}</textarea></label>
-<label class="block">Release version<input name="release_version" value="{{ $v->release_version }}" maxlength="80"></label>
-<label class="block">Reviewed on<input type="date" name="reviewed_on" value="{{ $v->reviewed_on }}"></label>
-<input type="hidden" name="superseded" value="0"><label class="block"><input type="checkbox" name="superseded" value="1" @checked($v->superseded)> Superseded: exclude from current tutorials</label>
+<label class="block">Local VTT caption path<input name="caption_path" value="{{ $metadataValue('caption_path') }}" placeholder="/videos/example.vtt"></label>
+<label class="block">Caption language<select name="caption_language"><option value="">Not supplied</option>@foreach(['en','ur'] as $language)<option value="{{ $language }}" @selected($metadataValue('caption_language')===$language)>{{ $language }}</option>@endforeach</select></label>
+<label class="block">Transcript<textarea name="transcript" maxlength="20000">{{ $metadataValue('transcript') }}</textarea></label>
+<label class="block">Release version<input name="release_version" value="{{ $metadataValue('release_version') }}" maxlength="80"></label>
+<label class="block">Reviewed on<input type="date" name="reviewed_on" value="{{ $metadataValue('reviewed_on') }}"></label>
+<input type="hidden" name="superseded" value="0"><label class="block"><input type="checkbox" name="superseded" value="1" @checked($metadataValue('superseded'))> Superseded: exclude from current tutorials</label>
 <button>Save metadata without changing publication permissions</button>
 </form></details>
 @endif

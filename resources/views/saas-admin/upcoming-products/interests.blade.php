@@ -1,8 +1,12 @@
 <x-admin-layout>
     <main class="tn-content-rail mx-auto max-w-4xl space-y-4 p-4 sm:p-6">
-        <p><a class="underline" href="{{ route('saas.admin.upcoming-products.index') }}">Back to Upcoming Products</a></p>
+        @php($productsPage = filter_var(request()->query()['products_page'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 2]]))
+        <p><a class="underline" href="{{ route('saas.admin.upcoming-products.index', $productsPage ? ['page' => $productsPage] : []) }}">Back to Upcoming Products</a></p>
         <h1 class="text-2xl font-bold">Confirmed interest for {{ $product->name }}</h1>
         <form method="GET" class="flex flex-wrap items-end gap-3">
+            @if($productsPage)
+                <input type="hidden" name="products_page" value="{{ $productsPage }}">
+            @endif
             <label>Purpose
                 <select name="purpose" class="block rounded-lg border border-slate-500 bg-white p-2 text-slate-900 dark:bg-slate-900 dark:text-white">
                     <option value="">All purposes</option>

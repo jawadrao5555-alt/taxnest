@@ -918,8 +918,8 @@
             </div>
         </div>
         {{-- Track-link share modal --}}
-        <div x-show="shareOpen" x-cloak @keydown.escape.window="shareOpen = false" class="fixed inset-0 z-50 flex items-center justify-center p-4">
-            <div class="absolute inset-0 bg-black/50" @click="shareOpen = false"></div>
+        <div x-show="shareOpen" x-cloak @keydown.escape.window="closeShare()" class="fixed inset-0 z-50 flex items-center justify-center p-4">
+            <div class="absolute inset-0 bg-black/50" @click="closeShare()"></div>
             <div class="relative bg-white dark:bg-gray-900 rounded-xl shadow-xl border border-gray-200 dark:border-gray-700 w-full max-w-md p-5">
                 <h3 class="text-sm font-semibold text-gray-900 dark:text-white mb-1">{{ __('pos.cl_share_title') }}</h3>
                 <p class="text-xs text-gray-500 dark:text-gray-400 mb-3">{{ __('pos.cl_share_hint') }}</p>
@@ -993,7 +993,7 @@ function tnCustLoc() {
         pasteText: '', resolving: false, saving: false, msg: '', msgErr: false,
         remembered: false, pin: null, map: null, marker: null,
         savedPlaces: [], selectedPlaceId: null, placeType: 'home', placeLabel: '',
-        shareUrl: '', shareWaText: '', sharePhone: '', shareLoading: false, shareMsg: '', shareErr: false,
+        shareVersion: 0, shareUrl: '', shareWaText: '', sharePhone: '', shareLoading: false, shareMsg: '', shareErr: false,
 
         csrf() {
             var m = document.querySelector('meta[name="csrf-token"]');
@@ -1146,7 +1146,16 @@ function tnCustLoc() {
             this.saving = false;
         },
 
+        closeShare() {
+            ++this.shareVersion;
+            this.shareOpen = false;
+            this.shareLoading = false;
+            this.shareUrl = ''; this.shareWaText = ''; this.sharePhone = '';
+            this.shareMsg = ''; this.shareErr = false;
+        },
+
         async openShare(d) {
+            const version = ++this.shareVersion;
             this.shareOpen = true;
             this.shareLoading = true;
             this.shareUrl = ''; this.shareWaText = ''; this.sharePhone = '';
@@ -1157,7 +1166,8 @@ function tnCustLoc() {
                     headers: { 'X-CSRF-TOKEN': this.csrf(), 'Accept': 'application/json' }
                 });
                 var data = await resp.json().catch(() => ({}));
-                if (resp.ok && data.ok) {
+                if (version !== this.shareVersion) return;
+                if (resp.ok && data.ok && typeof data.url === 'string' && data.url.trim()) {
                     this.shareUrl = data.url;
                     this.shareWaText = data.wa_text || data.url;
                     this.sharePhone = data.phone || '';
@@ -1166,6 +1176,7 @@ function tnCustLoc() {
                     this.shareErr = true;
                 }
             } catch (e) {
+                if (version !== this.shareVersion) return;
                 this.shareMsg = @js(__('pos.cl_link_fail'));
                 this.shareErr = true;
             }
@@ -1174,7 +1185,9 @@ function tnCustLoc() {
 
         copyShare() {
             if (!this.shareUrl) return;
+            const version = this.shareVersion;
             navigator.clipboard.writeText(this.shareUrl).then(() => {
+                if (version !== this.shareVersion) return;
                 this.shareMsg = @js(__('pos.cl_copied'));
                 this.shareErr = false;
             });

@@ -3498,7 +3498,7 @@ window.addEventListener('popstate', function() {
     {{-- local) — click a row opens the ORIGINAL receipt preview.              --}}
     {{-- Keyboard: type to search, ↑↓ navigate, Enter=Preview, Esc=Close.       --}}
     {{-- ─────────────────────────────────────────────────────────────────────── --}}
-    <div x-show="showReprint" x-cloak class="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4" @click.self="showReprint = false">
+    <div data-reprint-list x-show="showReprint" x-cloak class="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4" @click.self="showReprint = false">
         <div class="bg-white dark:bg-gray-900 rounded-2xl shadow-2xl w-full max-w-2xl max-h-[85vh] flex flex-col overflow-hidden" x-transition.scale.90>
             <div class="p-4 border-b border-gray-200 dark:border-gray-700 bg-teal-50 dark:bg-teal-900/20 flex-shrink-0">
                 <div class="flex items-center justify-between">
@@ -3564,7 +3564,7 @@ window.addEventListener('popstate', function() {
                         <p class="text-sm">{{ __('pos.todays_bills_loading') }}</p>
                     </div>
                 </template>
-                <template x-if="!reprintLoading && filteredReprintBills().length === 0">
+                <template x-if="!reprintLoading && !reprintLoadError && filteredReprintBills().length === 0">
                     <div class="p-12 text-center text-gray-400">
                         <svg class="w-12 h-12 mx-auto mb-3 text-gray-300" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
                         <p class="text-sm font-medium" x-text="(reprintDate || reprintSearch || reprintOrderType || reprintPayment) ? window.TXT.no_bill_found : window.TXT.no_bills_today"></p>
@@ -9101,6 +9101,8 @@ function restaurantPos() {
             // search input (no preventDefault on unhandled keys); ↑↓ move the
             // highlight over the FILTERED list, Enter previews it, Esc closes.
             if (this.showReprint) {
+                // Native Enter belongs to the focused refresh, close or receipt button.
+                if (e.key === 'Enter' && e.target?.closest?.('[data-reprint-list] button')) return;
                 const rlist = this.filteredReprintBills();
                 if (e.key === 'ArrowDown') { e.preventDefault(); this.activeReprintIndex = Math.min(this.activeReprintIndex + 1, Math.max(0, rlist.length - 1)); }
                 else if (e.key === 'ArrowUp') { e.preventDefault(); this.activeReprintIndex = Math.max(this.activeReprintIndex - 1, 0); }
@@ -14486,15 +14488,22 @@ function restaurantPos() {
         },
         scheduleReprintLoad() {
             clearTimeout(this._reprintSearchTimer);
+            // Invalidate the previous search immediately, including during debounce.
+            this.beginReprintLoad();
             this._reprintSearchTimer=setTimeout(() => this.loadReprintBills(), 250);
         },
-        async loadReprintBills() {
+        beginReprintLoad() {
             const version = ++this._reprintLoadVersion;
             this.reprintLoading = true;
             this.reprintLoadError = false;
             this.reprintLimited = false;
             this.reprintBills = [];
             this.reprintPreviewBill = null;
+            return version;
+        },
+        async loadReprintBills() {
+            clearTimeout(this._reprintSearchTimer);
+            const version = this.beginReprintLoad();
             try {
                 const filters=[['date',this.reprintDate],['search',this.reprintSearch],['order_type',this.reprintOrderType],['payment_method',this.reprintPayment]].filter(([,value]) => value).map(([key,value]) => key+'='+encodeURIComponent(value));
                 const query=filters.length ? '?'+filters.join('&') : '';

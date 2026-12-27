@@ -148,7 +148,8 @@ env -i PATH="$PATH" HOME="$EVIDENCE_DIR/phpunit-home" LANG=C LC_ALL=C TZ=UTC CI=
     TAXNEST_MARIADB_TEST_DATABASE="$PROBE_DB" TAXNEST_MARIADB_TEST_USERNAME="$PROBE_USER" \
     TAXNEST_MARIADB_TEST_PASSWORD="$PROBE_PASSWORD" TAXNEST_MARIADB_TEST_SOCKET='' \
     php "$ROOT/vendor/bin/phpunit" --testdox --log-junit "$FBR_JUNIT" \
-        "$ROOT/tests/Feature/FbrPosKotReprintPermissionTest.php"
+        "$ROOT/tests/Feature/FbrPosKotReprintPermissionTest.php" \
+        "$ROOT/scripts/tests/CallerRetentionMariaDbTest.php"
 
 env -i PATH="$PATH" HOME="$EVIDENCE_DIR/phpunit-home" LANG=C LC_ALL=C TZ=UTC CI=1 \
     NO_PROXY='*' no_proxy='*' LD_PRELOAD="$GUARD" \
@@ -185,6 +186,10 @@ for junit in "$FBR_JUNIT" "$OWNER_JUNIT" "$B02_JUNIT"; do
 done
 [[ "$(grep -o 'classname=\"Tests.Feature.OwnerDeploymentApprovalMariaDbSchemaTest\"' "$OWNER_JUNIT" | wc -l)" == 6 ]] || {
     printf 'rc-mariadb-supplemental: expected six executed owner-schema cases\n' >&2
+    exit 1
+}
+grep -q 'name="test_caller_windows_and_writer_lock_in_disposable_mariadb"' "$FBR_JUNIT" || {
+    printf 'rc-mariadb-supplemental: required Caller ID retention probe is absent\n' >&2
     exit 1
 }
 grep -q 'name=\"test_the_claim_token_round_trips_through_a_mysql_timestamp_column\"' "$FBR_JUNIT" || {

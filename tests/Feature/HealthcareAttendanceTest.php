@@ -110,6 +110,170 @@ class HealthcareAttendanceTest extends TestCase
 
     // ═══════════════════ helpers ═══════════════════
 
+    private function attendanceHttpOwner(): User
+    {
+        Schema::table('companies', function (Blueprint $t) {
+            $t->string('status')->nullable();
+            $t->string('company_status')->nullable();
+        });
+        Schema::table('users', function (Blueprint $t) {
+            $t->string('health_role')->nullable();
+        });
+        Schema::create('branches', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('company_id');
+            $t->string('name');
+            $t->boolean('is_head_office')->default(false);
+            $t->boolean('is_active')->default(true);
+            $t->softDeletes();
+        });
+        Schema::create('pricing_plans', function (Blueprint $t) {
+            $t->id();
+            $t->string('name');
+            $t->string('product_type');
+            $t->boolean('is_trial')->default(false);
+            $t->text('health_modules');
+        });
+        Schema::create('subscriptions', function (Blueprint $t) {
+            $t->id();
+            $t->unsignedBigInteger('company_id');
+            $t->unsignedBigInteger('pricing_plan_id');
+            $t->boolean('active');
+            $t->date('start_date');
+            $t->date('end_date');
+        });
+        DB::table('companies')->where('id', $this->companyId)->update([
+            'product_type' => 'health', 'health_org_type' => 'hospital',
+            'health_modules' => json_encode(['hr', 'opd']),
+            'status' => 'approved', 'company_status' => 'active',
+        ]);
+        $plan = DB::table('pricing_plans')->insertGetId([
+            'name' => 'Hospital', 'product_type' => 'health', 'health_modules' => json_encode(['hr', 'opd']),
+        ]);
+        DB::table('subscriptions')->insert([
+            'company_id' => $this->companyId, 'pricing_plan_id' => $plan, 'active' => true,
+            'start_date' => today()->subDay(), 'end_date' => today()->addYear(),
+        ]);
+        $this->nurse->forceFill(['role' => 'user', 'health_role' => 'health_nurse'])->save();
+        $owner = User::create([
+            'name' => 'Fixture owner', 'email' => 'owner@example.test',
+            'password' => Hash::make('test-only'), 'company_id' => $this->companyId,
+            'role' => 'company_admin', 'is_active' => true,
+        ])->refresh();
+        \App\Services\HealthModuleService::forget();
+        \App\Services\HealthScopeService::forget();
+        $this->beforeApplicationDestroyed(static function () {
+            \App\Services\HealthModuleService::forget();
+            \App\Services\HealthScopeService::forget();
+        });
+        $this->actingAs($owner, 'health');
+        return $owner;
+    }
+
+    private function seedAttendanceHttpLock(int $company, int $month): void
+    {
+        DB::table('health_attendance_locks')->insert([
+            'company_id' => $company, 'period_year' => 2026, 'period_month' => $month,
+            'locked_at' => now(), 'totals' => '{"fixture":1}',
+        ]);
+    }
+
+    public function test_half_day_http_preserves_pending_leave_and_rejects_locked_or_unauthorized_requests(): void
+    {
+        $this->attendanceHttpOwner();
+        $type = DB::table('health_leave_types')->insertGetId([
+            'company_id' => $this->companyId, 'name' => 'Training', 'requires_approval' => true, 'is_active' => true,
+        ]);
+        $post = fn ($start, $end, $half) => [
+            'user_id' => $this->nurse->id, 'health_leave_type_id' => $type,
+            'start_date' => $start, 'end_date' => $end, 'is_half_day' => $half, 'reason' => 'Fixture',
+        ];
+        $url = route('health.hr.leave.store');
+        foreach ([
+            ['2026-03-02', '2026-03-02', '1', 0.5, true],
+            ['2026-03-03', '2026-03-03', '0', 1.0, false],
+            ['2026-03-04', '2026-03-05', '1', 2.0, false],
+        ] as [$start, $end, $flag, $days, $half]) {
+            $this->post($url, $post($start, $end, $flag))->assertRedirect(route('health.hr.leave'))
+                ->assertSessionHasNoErrors()->assertSessionHas('success');
+            $row = DB::table('health_leave_requests')->whereDate('start_date', $start)->sole();
+            $this->assertSame('pending', $row->status);
+            $this->assertSame($days, (float) $row->days);
+            $this->assertSame($half, (bool) $row->is_half_day);
+            $this->assertSame((int) $this->nurse->id, (int) $row->user_id);
+            $this->assertSame($this->companyId, (int) $row->company_id);
+        }
+        $this->post($url, $post('2026-03-02', '2026-03-02', '1'))
+            ->assertSessionHas('error', __('health.hr_leave_overlap'));
+        $this->seedAttendanceHttpLock($this->companyId, 4);
+        $this->post($url, $post('2026-03-31', '2026-04-01', '1'))
+            ->assertSessionHas('error', __('health.hr_month_locked'));
+        $this->assertDatabaseCount('health_leave_requests', 3);
+        $this->post($url, $post('2026-04-01', '2026-04-01', '1'))
+            ->assertSessionHas('error', __('health.hr_month_locked'));
+        $this->actingAs($this->nurse->refresh(), 'health')
+            ->postJson($url, $post('2026-03-06', '2026-03-06', '1'))->assertForbidden();
+        $this->assertDatabaseCount('health_leave_requests', 3);
+        $this->post(route('health.my.leave'), array_diff_key(
+            $post('2026-03-07', '2026-03-07', '1'), ['user_id' => true]
+        ))->assertSessionHas('success');
+        $this->assertDatabaseCount('health_leave_requests', 4);
+        $this->assertTrue(DB::table('health_leave_requests')->whereDate('start_date', '2026-03-07')->where([
+            'user_id' => $this->nurse->id, 'company_id' => $this->companyId,
+            'is_half_day' => true, 'days' => 0.5, 'status' => 'pending',
+        ])->exists());
+    }
+
+    public function test_holiday_http_respects_existing_month_lock_company_and_branch(): void
+    {
+        $this->attendanceHttpOwner();
+        $other = DB::table('companies')->insertGetId(['name' => 'Other hospital']);
+        $branch = DB::table('branches')->insertGetId(['company_id' => $this->companyId, 'name' => 'East']);
+        $foreign = DB::table('branches')->insertGetId(['company_id' => $other, 'name' => 'Other']);
+        $existing = DB::table('health_holidays')->insertGetId([
+            'company_id' => $this->companyId, 'name' => 'Existing', 'holiday_date' => '2026-03-12',
+        ]);
+        $this->seedAttendanceHttpLock($this->companyId, 3);
+        $this->seedAttendanceHttpLock($other, 4);
+        $locks = DB::table('health_attendance_locks')->orderBy('id')->get();
+        $url = route('health.hr.holidays.store');
+        foreach (['2026-03-01', '2026-03-31'] as $date) {
+            foreach ([null, $branch] as $id) {
+                $this->post($url, ['name' => 'Blocked', 'holiday_date' => $date, 'branch_id' => $id])
+                    ->assertRedirect()->assertSessionHas('error', __('health.hr_month_locked'));
+                $this->assertDatabaseCount('health_holidays', 1);
+            }
+        }
+        $this->delete(route('health.hr.holidays.destroy', $existing))
+            ->assertSessionHas('error', __('health.hr_month_locked'));
+        $this->assertDatabaseHas('health_holidays', ['id' => $existing, 'name' => 'Existing']);
+        $open = ['name' => 'Adjacent', 'holiday_date' => '2026-04-01'];
+        $this->post($url, $open + ['branch_id' => $foreign])
+            ->assertSessionHas('error', __('health.dept_branch_not_yours'));
+        $this->assertDatabaseCount('health_holidays', 1);
+        $this->post($url, $open + ['branch_id' => $branch])->assertSessionHas('success');
+        $this->assertTrue(DB::table('health_holidays')->whereDate('holiday_date', '2026-04-01')
+            ->where(['name' => 'Adjacent', 'branch_id' => $branch, 'company_id' => $this->companyId])->exists());
+        $restricted = DB::table('branches')->insertGetId(['company_id' => $this->companyId, 'name' => 'West']);
+        $manager = User::create([
+            'name' => 'Fixture HR', 'email' => 'hr@example.test',
+            'password' => Hash::make('test-only'), 'company_id' => $this->companyId,
+            'role' => 'user', 'health_role' => 'health_hr', 'is_active' => true,
+        ])->refresh();
+        $this->actingAs($manager, 'health');
+        $this->assertSame([(int) $branch], \App\Services\HealthScopeService::branchIdsFor($manager));
+        $this->post($url, ['name' => 'Out of scope', 'holiday_date' => '2026-04-02', 'branch_id' => $restricted])
+            ->assertSessionHas('error', __('health.dept_branch_not_yours'));
+        $this->post($url, ['name' => 'Locked', 'holiday_date' => '2026-03-31', 'branch_id' => $branch])
+            ->assertSessionHas('error', __('health.hr_month_locked'));
+        $this->assertDatabaseCount('health_holidays', 2);
+        $this->actingAs($this->nurse->refresh(), 'health')->postJson($url, [
+            'name' => 'Denied', 'holiday_date' => '2026-04-02',
+        ])->assertForbidden();
+        $this->assertDatabaseCount('health_holidays', 2);
+        $this->assertEquals($locks, DB::table('health_attendance_locks')->orderBy('id')->get());
+    }
+
     private function policy(array $overrides = []): HealthHrPolicy
     {
         $policy = HealthHrService::policy($this->companyId);

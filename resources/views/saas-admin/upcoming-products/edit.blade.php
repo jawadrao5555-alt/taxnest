@@ -1,6 +1,7 @@
 <x-admin-layout>
     <main class="tn-content-rail mx-auto max-w-2xl space-y-4 p-4 sm:p-6">
-        <p><a class="underline" href="{{ route('saas.admin.upcoming-products.index') }}">Back to Upcoming Products</a></p>
+        @php($productsPage = filter_var(request()->query()['products_page'] ?? null, FILTER_VALIDATE_INT, ['options' => ['min_range' => 2]]))
+        <p><a class="underline" href="{{ route('saas.admin.upcoming-products.index', $productsPage ? ['page' => $productsPage] : []) }}">Back to Upcoming Products</a></p>
         <h1 class="text-2xl font-bold">{{ $product->exists ? 'Edit roadmap product' : 'Add roadmap product' }}</h1>
         @if($errors->any())
             <ul class="tn-admin-notice tn-admin-notice--error rounded-lg px-4 py-2" role="alert">

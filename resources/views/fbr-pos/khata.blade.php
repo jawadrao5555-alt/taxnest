@@ -195,18 +195,22 @@
     </div>
 
     {{-- Ledger drawer --}}
-    <div x-show="showLedger" x-cloak class="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4" @click.self="showLedger = false">
+    <div x-show="showLedger" x-cloak class="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4" @click.self="closeLedger()">
         <div class="bg-white dark:bg-gray-800 rounded-2xl shadow-2xl w-full max-w-2xl p-6 max-h-[85vh] flex flex-col">
             <div class="flex items-center justify-between mb-3">
                 <div>
                     <h3 class="text-lg font-bold text-gray-900 dark:text-white" x-text="ledgerCustomer.name || 'Ledger'"></h3>
-                    <p class="text-sm text-gray-500">Balance: <strong :class="ledgerCustomer.khata_balance > 0 ? 'text-red-600' : 'text-green-600'">Rs <span x-text="(ledgerCustomer.khata_balance || 0).toLocaleString()"></span></strong></p>
+                    <p x-show="ledgerCustomer.id != null" class="text-sm text-gray-500">Balance: <strong :class="ledgerCustomer.khata_balance > 0 ? 'text-red-600' : 'text-green-600'">Rs <span x-text="(ledgerCustomer.khata_balance || 0).toLocaleString()"></span></strong></p>
                 </div>
-                <button @click="showLedger = false" class="text-gray-400 hover:text-gray-600 text-2xl leading-none">&times;</button>
+                <button @click="closeLedger()" class="text-gray-400 hover:text-gray-600 text-2xl leading-none">&times;</button>
             </div>
             <div class="overflow-y-auto flex-1">
                 <template x-if="ledgerLoading"><p class="text-center text-gray-400 py-8">Loading...</p></template>
-                <template x-if="!ledgerLoading && ledgerEntries.length === 0"><p class="text-center text-gray-400 py-8">{{ __('pos.khata_no_entries') }}</p></template>
+                <div x-show="ledgerFailed" role="alert" class="text-center py-8">
+                    {{ __('pos.error_word') }}
+                    <button type="button" class="underline" @click="openLedger(ledgerRequestedId)">{{ __('pos.retry_word') }}</button>
+                </div>
+                <template x-if="!ledgerLoading && !ledgerFailed && ledgerEntries.length === 0"><p class="text-center text-gray-400 py-8">{{ __('pos.khata_no_entries') }}</p></template>
                 <table class="w-full text-sm" x-show="!ledgerLoading && ledgerEntries.length > 0">
                     <thead class="bg-gray-50 dark:bg-gray-700 text-left sticky top-0">
                         <tr><th class="px-3 py-2">Date</th><th class="px-3 py-2">Detail</th><th class="px-3 py-2 text-right">Amount</th><th class="px-3 py-2 text-right">Balance</th></tr>
@@ -247,6 +251,9 @@ function khataPage() {
         wasooliBalance: @json((float) ($directWasooliCustomer?->khata_balance ?? 0)),
         showLedger: false,
         ledgerLoading: false,
+        ledgerSeq: 0,
+        ledgerRequestedId: null,
+        ledgerFailed: false,
         ledgerCustomer: {},
         ledgerEntries: [],
         toggleBucket(b) {
@@ -286,20 +293,40 @@ function khataPage() {
             this.showWasooli = true;
             this.$nextTick(() => { try { this.$refs.wasooliAmount.focus(); } catch (e) {} });
         },
+        closeLedger() {
+            ++this.ledgerSeq;
+            this.showLedger = false;
+            this.ledgerLoading = false;
+            this.ledgerFailed = false;
+            this.ledgerRequestedId = null;
+            this.ledgerCustomer = {};
+            this.ledgerEntries = [];
+        },
         async openLedger(id) {
+            const seq = ++this.ledgerSeq;
+            this.ledgerRequestedId = id;
+            this.ledgerFailed = false;
             this.showLedger = true;
             this.ledgerLoading = true;
             this.ledgerCustomer = {};
             this.ledgerEntries = [];
             try {
                 const res = await fetch(`{{ url('/fbr-pos/khata') }}/${id}/ledger`, { headers: { 'Accept': 'application/json' } });
+                if (seq !== this.ledgerSeq) return;
+                if (!res.ok) throw new Error('Ledger request failed');
                 const data = await res.json();
-                if (data.success) {
-                    this.ledgerCustomer = data.customer;
-                    this.ledgerEntries = data.entries;
+                if (seq !== this.ledgerSeq) return;
+                if (data?.success !== true || String(data.customer?.id) !== String(id)
+                    || !Number.isFinite(data.customer?.khata_balance) || !Array.isArray(data.entries)) {
+                    throw new Error('Invalid ledger response');
                 }
-            } catch (e) {}
-            this.ledgerLoading = false;
+                this.ledgerCustomer = data.customer;
+                this.ledgerEntries = data.entries;
+            } catch (e) {
+                if (seq === this.ledgerSeq) this.ledgerFailed = true;
+            } finally {
+                if (seq === this.ledgerSeq) this.ledgerLoading = false;
+            }
         },
     };
 }

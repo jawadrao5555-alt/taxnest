@@ -8,6 +8,7 @@ function method(name) {
  assert(start>=0,'real sale method '+name+' exists');
  return source.slice(start,source.indexOf('\n        },',start)+11).trim();
 }
+import './fbr-khata-ledger.cjs';
 function fixture(items,query='deal') {
  let callback;
  const context=vm.createContext({setTimeout:fn=>{callback=fn;return 1;},clearTimeout:()=>{}});
@@ -41,3 +42,6 @@ test('fallback name and code match do not duplicate a dropdown item',()=>{
  const ui=fixture([{id:1,type:'product',name:'QA Code42',price:10,sku:'CODE42'}],'code42');
  assert.equal(ui.searchSuggestions.length,1);
 });
+
+import './fbr-claim-selection.cjs';
+import './pra-customer-live-search.test.mjs';

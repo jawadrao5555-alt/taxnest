@@ -11,7 +11,9 @@
             <p><strong>Part {{ $printPart['number'] }} · Invoices {{ $printPart['first'] }}–{{ $printPart['last'] }} of {{ $totals->invoices }}</strong>
                 @if($printPart['next']) · <a href="{{ $printPart['next'] }}">Open next PDF part (sign in within 30 minutes)</a> @endif
                 <br>Summary totals cover the full month. Party subtotals cover this part only.
-                Restart after edits or use the full CSV for one consistent export.
+                <br>If the link expires or records change, restart the PDF only if the printed month is still current.
+                Otherwise, in MIS set Created from and Created through to the first and last days of the printed month.
+                Use the same company, status and detail order. Full invoice CSV reads current records, including later edits.
             </p>
         @endif
         <table class="summary-table">

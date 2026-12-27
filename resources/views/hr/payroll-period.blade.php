@@ -41,6 +41,7 @@
             </div>
         </section>
     @endif
+    @php($restorePayrollInput = in_array(old('version'), [$period->version, (string) $period->version], true))
     @if ($canEdit && $employees->isNotEmpty())
         <section aria-labelledby="payroll-entry">
             <h2 id="payroll-entry">Salary inputs</h2>
@@ -53,7 +54,7 @@
                         <select name="employee_id" required>
                             <option value="">Choose employee</option>
                             @foreach ($employees as $employee)
-                                <option value="{{ $employee->id }}" @selected(old('employee_id') == $employee->id)>
+                                <option value="{{ $employee->id }}" @selected($restorePayrollInput && old('employee_id') == $employee->id)>
                                     {{ $employee->full_name }} ({{ $employee->employee_number }}){{ $employee->status === 'inactive' ? ' · Inactive' : '' }}
                                 </option>
                             @endforeach

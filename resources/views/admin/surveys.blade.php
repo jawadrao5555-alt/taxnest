@@ -79,7 +79,7 @@
                                             <a href="{{ route('admin.surveys.show', $sv->id) }}" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-emerald-600 text-white hover:bg-emerald-700">Results</a>
 
                                             @if($canManageRelease)
-                                            {{-- Edit: always show, but warn if has responses + published --}}
+                                            {{-- Edit remains visible for review after a response. --}}
                                             @php
                                                 $surveyPublication = ['starts_at'=>$sv->starts_at?->copy()->setTimezone('Asia/Karachi')->format('Y-m-d\TH:i'),'expires_at'=>$sv->expires_at?->copy()->setTimezone('Asia/Karachi')->format('Y-m-d\TH:i'),'response_policy'=>$sv->response_policy ?? 'user','targeting'=>$sv->targeting ?? []];
                                                 @endphp
@@ -404,10 +404,10 @@
             document.getElementById('editAudience').value = ['pos_all','pos_restaurant','di','fbrpos','erps'].includes(audience) ? audience : 'pos_all';
             document.getElementById('editPublish').checked = !!isPublished;
 
-            // Warn + optionally block if published with responses
+            // Even a seen-only response locks editing, regardless of publication.
             var warnEl = document.getElementById('editHasResponsesWarn');
             var submitBtn = document.getElementById('editSurveySubmitBtn');
-            if (hasResponses && isPublished) {
+            if (hasResponses) {
                 warnEl.classList.remove('hidden');
                 submitBtn.disabled = true;
                 submitBtn.classList.add('opacity-50', 'cursor-not-allowed');

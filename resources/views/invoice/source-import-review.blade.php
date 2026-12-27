@@ -80,14 +80,41 @@
         </section>
         @endforeach
         @if(!$batch->approved_at)
-        <button class="border rounded p-2">Refresh review with current mappings and exclusions</button>
+        <button type="submit" name="review_action" value="refresh" class="border rounded p-2">Refresh review with current mappings and exclusions</button>
         <label class="block"><input type="checkbox" name="approve" value="1"> I reviewed every source invoice, verified mapping and exclusion. Approve draft creation.</label>
-        <button class="bg-green-700 text-white rounded p-2">Review and approve drafts</button>
+        <button type="submit" name="review_action" value="approve" class="bg-green-700 text-white rounded p-2">Review and approve drafts</button>
         @endif
     </form>
     @if($batch->approved_at)
     <div x-data="{busy:false,message:''}">
-        <button class="bg-blue-700 text-white rounded p-2" :disabled="busy" @click="busy=true; fetch('/invoices/import/{{ $batch->id }}/process',{method:'POST',headers:{'Accept':'application/json','X-CSRF-TOKEN':'{{ csrf_token() }}'}}).then(async r=>{const d=await r.json();message=d.error||'Draft creation queued. Refresh this page to see progress.'}).catch(()=>message='Request failed. Please refresh and retry.').finally(()=>busy=false)">Create / resume drafts</button>
+        <button type="button" class="bg-blue-700 text-white rounded p-2" :disabled="busy"
+            @click="if (!busy) {
+                busy = true;
+                message = '';
+                const id = '{{ $batch->id }}';
+                const unknown = 'Draft status unconfirmed. Refresh this page before retrying.';
+                fetch('/invoices/import/' + id + '/process', {method:'POST',headers:{'Accept':'application/json','X-CSRF-TOKEN':'{{ csrf_token() }}'}})
+                    .then(async r => {
+                        const d = await r.json();
+                        if (!r.ok || d?.success !== true || d.error) {
+                            message = typeof d?.error === 'string' && d.error ? d.error : unknown;
+                            return;
+                        }
+                        if (d.batch_id !== id && !(Number.isSafeInteger(d.batch_id) && String(d.batch_id) === id)) {
+                            message = unknown;
+                            return;
+                        }
+                        switch (d.status) {
+                            case 'queued': message = 'Draft creation queued. Refresh this page to see progress.'; break;
+                            case 'processing': message = 'Draft creation in progress. Refresh this page to see progress.'; break;
+                            case 'completed': message = 'Processing completed. Refresh to check drafts and any failed rows.'; break;
+                            case 'failed': message = 'Draft processing failed. Refresh this page before retrying.'; break;
+                            default: message = unknown;
+                        }
+                    })
+                    .catch(() => message = unknown)
+                    .finally(() => busy = false);
+            }">Create / resume drafts</button>
         <p x-text="message"></p>
     </div>
     @endif

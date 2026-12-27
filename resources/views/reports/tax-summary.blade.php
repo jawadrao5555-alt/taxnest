@@ -90,7 +90,10 @@
                     <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300">Monthly Breakdown</h3>
                     <div class="flex items-center flex-wrap gap-2">
                         @php
-                            $baseParams = array_merge(request()->query(), ['status' => $status]);
+                            $baseParams = [
+                                'year' => $year,
+                                'status' => $status, 'party' => $partyFilter,
+                            ];
                         @endphp
                         <div x-data="{ open: false }" class="relative">
                             <button @click="open = !open" type="button" class="inline-flex items-center px-3 py-1.5 bg-gray-600 text-white rounded-lg text-xs font-semibold hover:bg-gray-700 transition">

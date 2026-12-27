@@ -5,7 +5,7 @@ const { companyPairing } = require('./company-pairing');
 // native-window acceptance never starts an Agent or touches a user's settings.
 function createCompanyConfigurator({ getConfig, saveConfig, showMessageBox, onConfigured }) {
   let companyPairingBusy = false;
-  return async function autoConfigureAgent(ses, origin, panel = 'pos', isCurrent = () => true) {
+  return async function autoConfigureAgent(ses, origin, panel = 'pos', isCurrent = () => true, onExistingMatch = null) {
   if (companyPairingBusy) return false;
   companyPairingBusy = true;
   try {
@@ -24,6 +24,7 @@ function createCompanyConfigurator({ getConfig, saveConfig, showMessageBox, onCo
       },
     });
     if (!paired.ok) return false;
+    if (paired.unchanged && onExistingMatch) onExistingMatch(before);
     if (!paired.config) return true; // unchanged or explicitly cancelled
     if (!isCurrent()) return false;
     const current = getConfig() || {};

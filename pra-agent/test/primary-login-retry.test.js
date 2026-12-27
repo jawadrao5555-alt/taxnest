@@ -1,0 +1,126 @@
+'use strict';
+// Synthetic first-party Agent main, preload and login paths. No sale document.
+const test=require('node:test'), assert=require('node:assert/strict');
+const fs=require('node:fs'),vm=require('node:vm'),{createRequire}=require('node:module');
+const {createHash}=require('node:crypto');
+const {heartbeatAllowsCore}=require('../src/local-core/lifecycle');
+const {createCompanyConfigurator}=require('../src/company-configurator');
+const {wireCompanyLogin}=require('../src/company-login-hook');
+const main=__dirname+'/../main.js',src=fs.readFileSync(main,'utf8');
+function part(a,b){const i=src.indexOf(a),j=src.indexOf(b,i);assert(i>=0&&j>i,a);return src.slice(i,j)}
+const tick=()=>new Promise(r=>setImmediate(r));
+function desk(){
+ const origin='https://counter.invalid',sale=origin+'/pos/invoice/create',dashboard=origin+'/pos/dashboard';
+ const cfg={serverUrl:origin+'/api/agent',companyId:'31',deviceUid:'unit',apiKey:'fixture'};
+ const hash=s=>createHash('sha256').update(s).digest('hex');
+ const runtime={companyId:'31',deviceUid:'unit',key:hash('31\nunit')+'|'+cfg.serverUrl+'|'+hash('fixture'),store:{status:()=>({enabled:true})}};
+ const gate={local_core:{company_id:'31',device_uid:'unit',device_registered:true,enabled:true}};
+ const scope={company_id:'31',user_id:'81',branch_id:'9',device_id:'unit'};
+ const actions=['order.hold'],lease={scope,allowed_actions:actions,lease_id:9,token:'fixture',chain:{signing_secret:'fixture'},expires_at:new Date(Date.now()+3600000).toISOString()};
+ const good={ok:true,status:200,json:async()=>({...scope,success:true,lease})};
+ const events={},calls=[],f={cfg,runtime,gate,lease,good,sale,dashboard,configured:true,response:{status:503},offline:true};
+ const session={async fetch(url,options){if(url===origin+'/pos/desktop/agent-pairing'){
+   if(options.method==='POST')throw Error('unexpected pairing');
+   return {ok:f.configured,json:async()=>({success:true,company_id:f.switching?'90':'31',company_name:'Synthetic',
+     nonce:'a'.repeat(64),csrf_token:'synthetic',agent_enabled:!f.disabled,credential_digest:hash('fixture')})};
+  }
+  calls.push({url,options});if(f.response instanceof Error)throw f.response;return f.response}};
+ const contents={session,getURL:()=>f.url,on:(name,fn)=>{events[name]=fn}};
+ const win={webContents:contents,isDestroyed:()=>false};
+ const store=new Map([['config',cfg]]);
+ let snapshot=false;
+ const c=vm.createContext({require:createRequire(main),URL,AbortSignal,console,store,withAppMeta:x=>x,
+   heartbeatAllowsCore,trustedScopeGeneration:0,trustedPosScope:null,lastPositiveCoreHeartbeat:null,
+   isQuitting:false,updateInProgress:false,coreRuntime:runtime,getDeviceUid:()=>cfg.deviceUid,
+   getPosWindowRef:()=>win,getPosSettings:()=>({offlineMode:f.offline}),getLanSettings:()=>({}),
+   stopCoreRuntime:()=>{c.coreRuntime=null;c.clearTrustedPosScope()},isSecondaryPosPrintSender:()=>false,
+   autoConfigureAgent:createCompanyConfigurator({getConfig:()=>store.get('config'),
+     saveConfig:()=>{f.saved=true},showMessageBox:async()=>{f.cancelled=true;return {response:0}},onConfigured:()=>{f.changed=true}}),
+   scheduleCoreSync:()=>{if(c.trustedPosScope)snapshot=true},
+   coreLanDomain:()=>snapshot&&({snapshot:()=>({scope,bootstrap:{revision:1},catalog:{},settings:{
+     session_identity:{user_id:'81',role:'pos_admin'},permission_version:'1',allowed_actions:actions,
+     billing_scope:'local',pra_reporting_enabled:false}})})});
+ vm.runInContext([part('const counterResume =','offlineSnapshot.setCounterHooks'),
+   part('async function refreshTrustedPosScope','// ── Offline KOT drain'),
+   part('function openLocalCoreRuntime','function applyLocalCoreSetting'),
+   part('function currentCoreLanScope','function waiterAuthorityForToken'),
+   part('function ownedCoreDomain','ipcMain.handle'),
+   part('function primaryAdmission',"ipcMain.handle('local-core-admission-v1'"),
+   'this.login=({'+part('      onLoggedIn: async','      // Keep-alive')+'}).onLoggedIn'].join('\n'),c);
+ wireCompanyLogin(win,origin,'pos',c.login);
+ let api;
+ vm.runInNewContext(fs.readFileSync(__dirname+'/../src/pos-preload.js','utf8'),{require:name=>{
+   assert.equal(name,'electron');return {contextBridge:{exposeInMainWorld:(k,v)=>{api=v}},
+     ipcRenderer:{invoke:async(k,q)=>{assert.equal(k,'local-core-admission-v1');return c.primaryAdmission({sender:contents},q)}}};
+ }});
+ return Object.assign(f,{c,contents,calls,store,
+   async visit(url){f.url=url;events['did-navigate']({},url);events['did-finish-load']();await tick()},
+   beat:()=>c.applyCoreHeartbeat(cfg,gate),
+   ready:async (change={})=>(await api.localCore.admission({...scope,action:'order.hold',pra_reporting_enabled:false,...change})).ready});
+}
+for(const landing of ['sale','dashboard']) for(const failure of [502,503,504,'transport']){
+ test(landing+' '+failure+' retains intent until registered sale heartbeat',async()=>{
+  const d=desk();d.response=failure==='transport'?new Error('offline'):{status:failure};
+  await d.visit(d[landing]);await d.visit(d.dashboard);d.response=d.good;
+  d.beat();d.beat();await tick();assert.equal(d.calls.length,1);assert.equal(await d.ready(),false);
+  await d.visit(d.sale);assert.equal(d.calls.length,1);d.beat();d.beat();await tick();
+  assert.equal(d.calls.length,2);assert.equal(d.calls[1].url,'https://counter.invalid/pos/desktop/local-core-scope');
+  assert.equal(d.calls[1].options.redirect,'manual');assert.equal(await d.ready(),true);
+  for(const q of [{user_id:'1'},{branch_id:'2'},{company_id:'2'},{action:'order.settle'},{pra_reporting_enabled:true}])assert.equal(await d.ready(q),false);
+  d.lease.expires_at=new Date(0).toISOString();assert.equal(await d.ready(),false);
+  d.beat();await tick();assert.equal(d.calls.length,2);
+ });
+}
+test('original screen needs no navigation',async()=>{
+ const d=desk();await d.visit(d.sale);d.response=d.good;d.beat();await tick();assert.equal(await d.ready(),true);
+});
+test('a failed confirmation is not a pending login',async()=>{
+ const d=desk();d.configured=false;await d.visit(d.sale);d.response=d.good;d.beat();await tick();assert.equal(d.calls.length,1);
+});
+test('first successful login and ordinary pulses do not issue another lease',async()=>{
+ const d=desk();d.response=d.good;await d.visit(d.sale);d.beat();await tick();
+ assert.equal(await d.ready(),true);assert.equal(d.calls.length,1);
+});
+test('three retries maximum',async()=>{
+ const d=desk();await d.visit(d.sale);for(let i=0;i<9;i++){d.beat();await tick()}
+ assert.equal(d.calls.length,4);assert.equal(await d.ready(),false);
+});
+for(const status of [401,403,419,422,429,500])test('terminal '+status,async()=>{
+ const d=desk();d.response={status};await d.visit(d.sale);d.response=d.good;d.beat();await tick();assert.equal(d.calls.length,1);
+ const r=desk();await r.visit(r.sale);r.response={status};r.beat();await tick();r.response=r.good;r.beat();await tick();
+ assert.equal(r.calls.length,2);assert.equal(await r.ready(),false);
+});
+for(const [name,change] of Object.entries({
+ logout:d=>d.c.clearTrustedPosScope(),kill:d=>d.gate.local_core.kill_switch=true,
+ unregistered:d=>d.gate.local_core.device_registered=false,wrongCompany:d=>d.gate.local_core.company_id='1',
+ changedKey:d=>d.store.set('config',{...d.cfg,apiKey:'changed'}),device:d=>d.c.getDeviceUid=()=>'new',
+ selectedOff:d=>d.offline=false,full:d=>d.runtime.store.storageFull=true,readOnly:d=>d.runtime.store.readOnly=true,
+ session:d=>d.contents.session={},quit:d=>d.c.isQuitting=true,update:d=>d.c.updateInProgress=true,
+ foreign:d=>d.url='https://other.invalid/pos/invoice/create',other:d=>d.url=d.dashboard+'/nested',
+ insecure:d=>d.url=d.sale.replace('https:','http:')
+}))test('no recovery after '+name,async()=>{
+ const d=desk();await d.visit(d.sale);change(d);d.response=d.good;d.beat();await tick();assert.equal(d.calls.length,1);assert.equal(d.c.trustedPosScope,null);
+});
+for(const [name,change] of Object.entries({
+ expiry:d=>d.lease.expires_at=new Date(0).toISOString(),redirect:d=>d.good.redirected=true,
+ wrongUser:d=>d.lease.scope={...d.lease.scope,user_id:'9'},wrongDevice:d=>d.lease.scope={...d.lease.scope,device_id:'else'},
+ noProof:d=>d.lease.chain=null,latePage:d=>d.url=d.dashboard,lateLogout:d=>d.c.clearTrustedPosScope()
+}))test('reject late or invalid result '+name,async()=>{
+ const d=desk();await d.visit(d.sale);let finish;d.response=new Promise(r=>finish=r);d.beat();await tick();
+ assert.equal(d.calls.length,2);change(d);finish(d.good);await tick();assert.equal(d.c.trustedPosScope,null);assert.equal(await d.ready(),false);
+});
+
+for(const flag of ['switching','disabled'])test('cancel '+flag+' cannot arm a retry',async()=>{
+ const d=desk();d[flag]=true;await d.visit(d.sale);assert.equal(d.cancelled,true);
+ d.response=d.good;d.beat();await tick();assert.equal(d.calls.length,1);assert.equal(d.c.trustedPosScope,null);
+ assert.ok(!d.saved&&!d.changed);
+});
+test('stale or malformed responses never arm a new attempt',async()=>{
+ for(const bad of [{status:503,redirected:true},{ok:true,json:async()=>{throw Error('malformed')}}]){
+  const d=desk();d.response=bad;await d.visit(d.sale);d.response=d.good;d.beat();await tick();assert.equal(d.calls.length,1);
+ }
+});
+test('positive heartbeat alone with no initial login cannot create authority',async()=>{
+ const d=desk();d.url=d.sale;d.response=d.good;d.beat();await tick();
+ assert.equal(d.calls.length,0);assert.equal(await d.ready(),false);
+});

@@ -230,6 +230,29 @@ class HealthIpdOperationsTest extends TestCase
         return HealthIpdService::admit($admission, ($bed ?: $this->bedA)->id, $this->owner);
     }
 
+    public function test_ipd_status_filter_has_distinct_choices_and_retains_requested(): void
+    {
+        $page = $this->actingAs($this->owner, 'health')->get('/health/ipd?status=requested')->assertOk();
+        $dom = new \DOMDocument();
+        $dom->loadHTML('<?xml encoding="UTF-8">'.$page->getContent(), LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING);
+        $xpath = new \DOMXPath($dom);
+        $selects = $xpath->query('//form[@method="GET"]//select[@name="status"]');
+        $this->assertSame(1, $selects->length);
+        $select = $selects->item(0);
+        $this->assertSame(__('health.status'), $select->getAttribute('aria-label'));
+        $values = $labels = $chosen = [];
+        foreach ($select->getElementsByTagName('option') as $option) {
+            $values[] = $option->getAttribute('value');
+            $labels[] = trim($option->textContent);
+            if ($option->hasAttribute('selected')) {
+                $chosen[] = $option->getAttribute('value');
+            }
+        }
+        $this->assertSame(['open', ...\App\Models\HealthAdmission::STATUSES, 'all'], $values);
+        $this->assertSame(['requested'], $chosen);
+        $this->assertSame($labels, array_values(array_unique($labels)));
+    }
+
     // ── 1. the bed is physical ────────────────────────────────────────────
 
     public function test_admission_claims_the_bed_and_stamps_the_timeline(): void

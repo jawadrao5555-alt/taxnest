@@ -22,6 +22,29 @@ class AdminCompanyAccountOverviewTest extends TestCase
         return [$admin,$company,$sub];
     }
 
+    public function test_package_receipt_proof_numbers_are_separate_from_the_company_queue_link(): void
+    {
+        [$admin, $company, $sub] = $this->fixture();
+        $ids = [];
+        foreach (['SA25-A', 'SA25-B'] as $reference) {
+            $ids[] = PaymentProof::create([
+                'company_id' => $company->id, 'subscription_id' => $sub->id,
+                'amount' => 50, 'payment_method' => 'bank', 'reference' => $reference,
+                'payment_date' => now(), 'status' => 'verified',
+                'proof_path' => 'synthetic/pruned.png', 'file_pruned_at' => now(),
+            ])->id;
+        }
+
+        $html = $this->actingAs($admin, 'admin')
+            ->get(route('saas.admin.companies.package-receipts', $company->id))
+            ->assertOk()->getContent();
+        $queue = route('saas.admin.payment-proofs', ['company_id' => $company->id, 'status' => 'verified']);
+        $this->assertSame(2, substr_count($html, 'href="'.e($queue).'">View verified proofs for this company</a>'));
+        foreach ($ids as $id) {
+            $this->assertStringContainsString("<span>Verified proof #{$id}</span>", $html);
+        }
+    }
+
     public function test_manage_company_exposes_stored_period_and_price_instead_of_only_plan_label(): void
     {
         [$admin,$company,$sub] = $this->fixture();

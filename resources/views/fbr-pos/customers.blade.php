@@ -215,7 +215,7 @@
                                 </select>
                                 <div class="flex gap-2 col-span-2 sm:col-span-1">
                                     <button type="submit" class="text-xs font-semibold text-white px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 transition">{{ __('pos.save_btn') }}</button>
-                                    <button type="button" @click="editing = false" class="text-xs text-gray-500 px-3 py-1.5">{{ __('pos.cancel') }}</button>
+                                    <button type="reset" @click="editing = false" class="text-xs text-gray-500 px-3 py-1.5">{{ __('pos.cancel') }}</button>
                                 </div>
                             </form>
                             {{-- Saved delivery addresses (pos_customer_addresses) — the FBR sale
@@ -224,7 +224,7 @@
                             <div class="mt-3 pt-3 border-t border-blue-100 dark:border-blue-900/30">
                                 <p class="text-xs font-semibold text-gray-600 dark:text-gray-400 mb-1.5">{{ __('pos.saved_delivery_addresses') }}</p>
                                 <template x-if="addrLoading"><p class="text-xs text-gray-400">...</p></template>
-                                <template x-if="!addrLoading && addresses.length === 0"><p class="text-xs text-gray-400">{{ __('pos.no_saved_addresses') }}</p></template>
+                                <template x-if="addrLoaded && !addrLoading && addresses.length === 0"><p class="text-xs text-gray-400">{{ __('pos.no_saved_addresses') }}</p></template>
                                 <ul class="space-y-1">
                                     <template x-for="a in addresses" :key="a.id">
                                         <li class="flex items-center gap-2 text-xs text-gray-700 dark:text-gray-300">
@@ -278,11 +278,14 @@
                 });
             },
             async loadAddresses() {
+                if (this.addrLoading) return;
                 this.addrLoading = true; this.addrError = '';
                 try {
                     const res = await fetch('/fbr-pos/api/customer-addresses?customer_id=' + customerId, { headers: { 'Accept': 'application/json' } });
+                    if (!res.ok) throw new Error('Address lookup failed');
                     const data = await res.json();
-                    this.addresses = Array.isArray(data.addresses) ? data.addresses : [];
+                    if (!Array.isArray(data?.addresses)) throw new Error('Invalid address list');
+                    this.addresses = data.addresses;
                     this.addrLoaded = true;
                 } catch (e) {
                     this.addrError = @json(__('pos.network_error'));

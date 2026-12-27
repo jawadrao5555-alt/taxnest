@@ -137,11 +137,11 @@
     <div x-show="showAdd" x-cloak class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4" @click.self="showAdd = false">
         <div class="bg-white dark:bg-gray-900 rounded-2xl w-full max-w-lg p-5 max-h-[90vh] overflow-y-auto">
             <h2 class="text-lg font-bold text-gray-900 dark:text-white mb-4">{{ __('pos.ph_add_batch') }}</h2>
-            <form method="POST" action="{{ route('fbrpos.pharmacy.batch.store') }}" class="space-y-3">
+            <form method="POST" x-ref="batchForm" action="{{ route('fbrpos.pharmacy.batch.store') }}" class="space-y-3">
                 @csrf
                 <div>
                     <label class="block text-xs font-bold uppercase tracking-wider text-gray-400 mb-1">{{ __('pos.ph_col_medicine') }}</label>
-                    <input type="text" x-model="productSearch" @input.debounce.300ms="lookupProducts()" placeholder="{{ __('pos.ph_search_medicine_ph') }}"
+                    <input type="text" x-model="productSearch" @input="clearProduct()" @input.debounce.300ms="lookupProducts()" placeholder="{{ __('pos.ph_search_medicine_ph') }}"
                            class="w-full rounded-lg border-gray-300 dark:border-gray-700 dark:bg-gray-800 dark:text-white text-sm">
                     <input type="hidden" name="product_id" :value="productId" required>
                     <div x-show="productHits.length" class="mt-1 border border-gray-200 dark:border-gray-700 rounded-lg max-h-44 overflow-y-auto">
@@ -199,7 +199,7 @@
                 </div>
                 <div class="flex justify-end gap-2 pt-2">
                     <button type="button" @click="showAdd = false" class="px-4 py-2 rounded-xl border border-gray-300 dark:border-gray-700 text-sm font-semibold dark:text-gray-200">{{ __('pos.cancel') }}</button>
-                    <button type="submit" class="px-4 py-2 rounded-xl bg-emerald-600 text-white text-sm font-bold">{{ __('pos.save') }}</button>
+                    <button type="submit" :disabled="!productId || productName !== productSearch" class="px-4 py-2 rounded-xl bg-emerald-600 text-white text-sm font-bold disabled:opacity-50">{{ __('pos.save') }}</button>
                 </div>
             </form>
         </div>
@@ -210,12 +210,12 @@
         <div class="bg-white dark:bg-gray-900 rounded-2xl w-full max-w-md p-5">
             <h2 class="text-lg font-bold text-gray-900 dark:text-white mb-1" x-text="actionTitle"></h2>
             <p class="text-xs text-gray-500 mb-4">{{ __('pos.ph_col_batch') }}: <span class="font-mono" x-text="actionBatchNo"></span></p>
-            <form method="POST" :action="actionUrl" class="space-y-3">
+            <form method="POST" x-ref="actionForm" :action="actionUrl" class="space-y-3">
                 @csrf
                 <input type="hidden" name="action" :value="actionType">
                 <div x-show="actionType === 'write_off'">
                     <label class="block text-xs font-bold uppercase tracking-wider text-gray-400 mb-1">{{ __('pos.ph_writeoff_reason') }} *</label>
-                    <select name="reason" class="w-full rounded-lg border-gray-300 dark:border-gray-700 dark:bg-gray-800 dark:text-white text-sm">
+                    <select name="reason" :disabled="actionType !== 'write_off'" class="w-full rounded-lg border-gray-300 dark:border-gray-700 dark:bg-gray-800 dark:text-white text-sm">
                         @foreach(\App\Models\PharmacyStockAction::REASONS as $r)
                             <option value="{{ $r }}">{{ __('pos.ph_reason_' . $r) }}</option>
                         @endforeach
@@ -223,7 +223,7 @@
                 </div>
                 <div x-show="actionType !== 'write_off'">
                     <label class="block text-xs font-bold uppercase tracking-wider text-gray-400 mb-1">{{ __('pos.ph_writeoff_reason') }}</label>
-                    <select name="reason" class="w-full rounded-lg border-gray-300 dark:border-gray-700 dark:bg-gray-800 dark:text-white text-sm">
+                    <select name="reason" :disabled="actionType === 'write_off'" class="w-full rounded-lg border-gray-300 dark:border-gray-700 dark:bg-gray-800 dark:text-white text-sm">
                         @foreach(\App\Models\PharmacyStockAction::REASONS as $r)
                             <option value="{{ $r }}">{{ __('pos.ph_reason_' . $r) }}</option>
                         @endforeach
@@ -231,7 +231,7 @@
                 </div>
                 <div x-show="actionType === 'write_off'">
                     <label class="block text-xs font-bold uppercase tracking-wider text-gray-400 mb-1">{{ __('pos.ph_responsible') }} *</label>
-                    <input type="text" name="responsible_name" :required="actionType === 'write_off'" placeholder="{{ __('pos.ph_responsible_ph') }}"
+                    <input type="text" name="responsible_name" :disabled="actionType !== 'write_off'" :required="actionType === 'write_off'" placeholder="{{ __('pos.ph_responsible_ph') }}"
                            class="w-full rounded-lg border-gray-300 dark:border-gray-700 dark:bg-gray-800 dark:text-white text-sm">
                     <p class="text-[11px] text-gray-400 mt-0.5">{{ __('pos.ph_responsible_hint') }}</p>
                 </div>
@@ -270,7 +270,16 @@ function pharmacyBatches() {
                 write_off: @js(__('pos.ph_act_write_off')),
             }[this.actionType] || '';
         },
+        productGeneration: 0,
+        clearProduct() {
+            this.productGeneration++;
+            this.productId = '';
+            this.productName = '';
+            this.productHits = [];
+        },
         openAdd() {
+            this.$refs.batchForm.reset();
+            this.productGeneration++;
             this.showAdd = true;
             this.productSearch = '';
             this.productHits = [];
@@ -278,23 +287,29 @@ function pharmacyBatches() {
             this.productName = '';
         },
         openAction(id, type, batchNo) {
+            this.$refs.actionForm.reset();
             this.actionId = id;
             this.actionType = type;
             this.actionBatchNo = batchNo;
             this.showAction = true;
         },
         async lookupProducts() {
+            if (!this.showAdd || this.productId) return;
+            const generation = ++this.productGeneration;
             const q = this.productSearch.trim();
+            const current = () => this.showAdd && generation === this.productGeneration;
             if (q.length < 2) { this.productHits = []; return; }
             try {
                 const r = await fetch('{{ route('fbrpos.api.products.search', [], false) }}?q=' + encodeURIComponent(q), {
                     headers: { 'X-Requested-With': 'XMLHttpRequest' },
                 });
-                if (!r.ok) { this.productHits = []; return; }
-                this.productHits = await r.json();
-            } catch (e) { this.productHits = []; }
+                const hits = r.ok ? await r.json() : [];
+                if (current()) this.productHits = Array.isArray(hits) ? hits : [];
+            } catch (e) { if (current()) this.productHits = []; }
         },
         pickProduct(p) {
+            if (!this.showAdd || !this.productHits.includes(p)) return;
+            this.productGeneration++;
             this.productId = p.id;
             this.productName = p.name;
             this.productSearch = p.name;

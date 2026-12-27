@@ -101,6 +101,7 @@ return [
     'add_to_class' => 'Add student to class',
     'class_roster' => 'Class roster',
     'class_former_student' => 'Transferred student',
+    'roster_candidates_first_page' => 'Show available students on the first page',
     'no_roster_candidates' => 'No further enrolled students are available for this class.',
     'no_class_students' => 'No students have been added to this class.',
     'roster_saved' => 'Student added to class.',

@@ -329,6 +329,51 @@ class AdminCompanyFormPostsSmokeTest extends TestCase
 
     // ── Company update ───────────────────────────────────────────────────
 
+    public function test_company_profile_update_distinguishes_an_omitted_franchise_from_explicit_removal(): void
+    {
+        $saved = DB::table('franchises')->insertGetId([
+            'name' => 'Suspended fixture', 'email' => 'inactive@example.test', 'status' => 'suspended',
+        ]);
+        $active = DB::table('franchises')->insertGetId([
+            'name' => 'Active fixture', 'email' => 'active@example.test', 'status' => 'active',
+        ]);
+        $profile = ['province' => 'Khyber Pakhtunkhwa', 'address' => "Suite 2\r\nNorth Road"];
+        $id = $this->makeCompany($profile + ['franchise_id' => $saved]);
+        $url = "/admin/companies/{$id}";
+        $this->actingAsAdmin();
+
+        foreach ([[[], $saved], [['franchise_id' => ''], null], [['franchise_id' => (string) $active], $active]] as [$choice, $expected]) {
+            $this->from($url.'/edit')->put($url, ['name' => 'Profile fixture'] + $profile + $choice)
+                ->assertRedirect(route('saas.admin.companies.show', $id))->assertSessionHasNoErrors();
+            $this->assertDatabaseHas('companies', $profile + [
+                'id' => $id, 'name' => 'Profile fixture', 'franchise_id' => $expected,
+            ]);
+        }
+    }
+
+    public function test_rejected_company_update_restores_the_draft_on_the_edit_route_without_saving(): void
+    {
+        $saved = DB::table('franchises')->insertGetId([
+            'name' => 'Suspended fixture', 'email' => 'inactive@example.test', 'status' => 'suspended',
+        ]);
+        $profile = ['province' => 'Azad Kashmir', 'address' => 'Saved address', 'franchise_id' => $saved];
+        $id = $this->makeCompany($profile);
+        $edit = route('saas.admin.companies.edit', $id);
+        $draft = "A & B\n</textarea><b>Example</b>";
+
+        $this->actingAsAdmin()->from($edit)->put(route('saas.admin.companies.update', $id), [
+            'name' => '', 'province' => 'Sindh', 'address' => $draft, 'franchise_id' => '',
+        ])->assertRedirect($edit)->assertSessionHasErrors('name');
+
+        $this->get($edit)->assertOk()
+            ->assertSee('>'.e($draft).'</textarea>', false)
+            ->assertSee('value="Sindh" selected', false)
+            ->assertDontSee('value="Azad Kashmir" selected', false)
+            ->assertSee('<option value="">None</option>', false)
+            ->assertDontSee('Unavailable — keep saved assignment', false);
+        $this->assertDatabaseHas('companies', ['id' => $id, 'name' => 'Form Co'] + $profile);
+    }
+
     public function test_company_update_saves_profile_fields(): void
     {
         $id = $this->makeCompany();

@@ -52,7 +52,11 @@
                     <label class="text-xs text-gray-400 mb-1 block">Province</label>
                     <select name="province" class="w-full bg-gray-800 border border-gray-700 rounded-lg text-white text-sm px-3 py-2 focus:ring-2 focus:ring-indigo-500">
                         <option value="">Select Province</option>
-                        @foreach(['Punjab','Sindh','KPK','Balochistan','Islamabad','AJK','GB'] as $p)
+                        @php($provinceOptions = ['Punjab','Sindh','KPK','Balochistan','Islamabad','AJK','GB'])
+                        @if(filled($company->province) && !in_array($company->province, $provinceOptions, true))
+                            <option value="{{ $company->province }}" @selected(old('province', $company->province) === $company->province)>{{ $company->province }}</option>
+                        @endif
+                        @foreach($provinceOptions as $p)
                         <option value="{{ $p }}" {{ old('province', $company->province) === $p ? 'selected' : '' }}>{{ $p }}</option>
                         @endforeach
                     </select>
@@ -63,7 +67,7 @@
                 </div>
                 <div class="sm:col-span-2">
                     <label class="text-xs text-gray-400 mb-1 block">Address</label>
-                    <input type="text" name="address" value="{{ old('address', $company->address) }}" class="w-full bg-gray-800 border border-gray-700 rounded-lg text-white text-sm px-3 py-2 focus:ring-2 focus:ring-indigo-500 placeholder-gray-600">
+                    <textarea name="address" rows="2" class="w-full bg-gray-800 border border-gray-700 rounded-lg text-white text-sm px-3 py-2 focus:ring-2 focus:ring-indigo-500 placeholder-gray-600">{{ old('address', $company->address) }}</textarea>
                 </div>
                 <div>
                     <label class="text-xs text-gray-400 mb-1 block">Website</label>
@@ -72,9 +76,13 @@
                 <div>
                     <label class="text-xs text-gray-400 mb-1 block">Franchise</label>
                     <select name="franchise_id" class="w-full bg-gray-800 border border-gray-700 rounded-lg text-white text-sm px-3 py-2 focus:ring-2 focus:ring-indigo-500">
+                        @php($chosenFranchise = old('franchise_id', $company->franchise_id))
+                        @if(filled($chosenFranchise) && ! $franchises->contains('id', $chosenFranchise))
+                            <option disabled selected>Unavailable — keep saved assignment</option>
+                        @endif
                         <option value="">None</option>
                         @foreach($franchises as $f)
-                        <option value="{{ $f->id }}" {{ old('franchise_id', $company->franchise_id) == $f->id ? 'selected' : '' }}>{{ $f->name }}</option>
+                        <option value="{{ $f->id }}" {{ $chosenFranchise == $f->id ? 'selected' : '' }}>{{ $f->name }}</option>
                         @endforeach
                     </select>
                 </div>

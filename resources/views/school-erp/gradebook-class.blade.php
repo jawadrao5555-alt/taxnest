@@ -6,7 +6,9 @@
         <div class="school-grid mt-4">
             <section class="school-card">
                 <h2>{{ __('school_erp.add_to_class') }}</h2>
-                @if($availableStudents->isEmpty())
+                @if($availableStudents->isEmpty() && $availableStudents->total() > 0)
+                    <p><a href="{{ $availableStudents->url(1) }}">{{ __('school_erp.roster_candidates_first_page') }}</a></p>
+                @elseif($availableStudents->isEmpty())
                     <p>{{ __('school_erp.no_roster_candidates') }}</p>
                 @else
                     <form class="school-form" method="POST" action="{{ route('school-erp.gradebook.students.store', $activeClass->id) }}">
@@ -58,7 +60,7 @@
                 <select name="assessment_id" required>
                     @foreach($assessments as $choice)
                         <option value="{{ $choice->id }}" @selected((int) $choice->id === (int) $assessment->id)>
-                            {{ $choice->title }} · {{ $choice->assessed_on }}
+                            {{ $choice->code }} · {{ $choice->title }} · {{ $choice->assessed_on }}
                         </option>
                     @endforeach
                 </select>
@@ -70,7 +72,7 @@
     <section class="school-card">
         <h2>{{ __('school_erp.class_roster') }}</h2>
         @if($assessment)
-            <p>{{ $assessment->title }} · {{ __('school_erp.max_points') }} {{ number_format($assessment->max_hundredths / 100, 2, '.', '') }}</p>
+            <p>{{ $assessment->code }} · {{ $assessment->title }} · {{ __('school_erp.max_points') }} {{ number_format($assessment->max_hundredths / 100, 2, '.', '') }}</p>
         @endif
         <div class="school-scroll">
             <table>
@@ -101,10 +103,10 @@
                                             <input type="hidden" name="assessment_id" value="{{ $assessment->id }}">
                                             <label>
                                                 {{ __('school_erp.score') }}
-                                                <input name="score" type="number" min="0" step="0.01" max="{{ number_format($assessment->max_hundredths / 100, 2, '.', '') }}"
+                                                <input name="score" aria-label="{{ __('school_erp.score') }} · {{ $row->student_reference }}" type="number" min="0" step="0.01" max="{{ number_format($assessment->max_hundredths / 100, 2, '.', '') }}"
                                                     value="{{ $row->score_hundredths === null ? '' : number_format($row->score_hundredths / 100, 2, '.', '') }}" required>
                                             </label>
-                                            <button class="school-button" type="submit">{{ __('school_erp.save_score') }}</button>
+                                            <button class="school-button" type="submit" aria-label="{{ __('school_erp.save_score') }} · {{ $row->student_reference }}">{{ __('school_erp.save_score') }}</button>
                                         </form>
                                     @else
                                         {{ $row->score_hundredths === null ? '—' : number_format($row->score_hundredths / 100, 2, '.', '') }}

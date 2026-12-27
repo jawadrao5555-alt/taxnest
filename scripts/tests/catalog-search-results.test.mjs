@@ -1,3 +1,4 @@
+import './fbr-batch-customer-controls.cjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';

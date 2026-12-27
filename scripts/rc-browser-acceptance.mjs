@@ -504,6 +504,39 @@ async function hotelWorkflow(page, t, v, diagnostics) {
   await saveEvidenceScreenshot(page, `hotel-available-rooms-${v.width}.png`);
   pass(`${t.name}/${v.width}: occupied room removed from real check-in dropdown`);
   pass(`${t.name}/${v.width}: inactive, out-of-service and dirty rooms absent from real check-in dropdown`);
+  // Synthetic options on the real Alpine form. Inspect native form data before leaving this page.
+  const identityForm = page.locator('form[x-data^="hotelBookingForm"]');
+  await identityForm.evaluate(form => {
+    const model = window.Alpine.$data(form);
+    model.customers = { 'test-saved': {name: 'Saved fixture', phone: 'saved-phone'} };
+    model.recentGuests = { 'test-recent': {name: 'Recent fixture', phone: 'recent-phone', cnic: 'test-recent-id'} };
+    for (const [selector, id] of [
+      ['[x-ref="recentGuest"]', 'test-recent'],
+      ['[name="guest_customer_id"]', 'test-saved'],
+      ['[name="payer_customer_id"]', 'test-payer'],
+    ]) {
+      const select = form.querySelector(selector);
+      select.add(new Option(id, id));
+      for (let parent = select.parentElement; parent && parent !== form; parent = parent.parentElement) {
+        if (parent.tagName === 'DETAILS') parent.open = true;
+      }
+    }
+  });
+  const verifyGuest = async (customer, name, phone, cnic) => {
+    const matches = await identityForm.evaluate((form, expected) => {
+      const data = new FormData(form);
+      return Object.entries(expected).every(([key, value]) => data.get(key) === value);
+    }, {guest_customer_id: customer, guest_name: name, guest_phone: phone, guest_cnic: cnic, payer_customer_id: 'test-payer'});
+    if (!matches) throw new Error('Hotel booking mixed guest, CNIC or payer identity');
+  };
+  await identityForm.locator('[name="payer_customer_id"]').selectOption('test-payer');
+  await identityForm.locator('[x-ref="recentGuest"]').selectOption('test-recent');
+  await verifyGuest('', 'Recent fixture', 'recent-phone', 'test-recent-id');
+  await identityForm.locator('[name="guest_customer_id"]').selectOption('test-saved');
+  await verifyGuest('test-saved', 'Saved fixture', 'saved-phone', '');
+  await identityForm.locator('[x-ref="recentGuest"]').selectOption('test-recent');
+  await verifyGuest('', 'Recent fixture', 'recent-phone', 'test-recent-id');
+  pass(`${t.name}/${v.width}: native booking form keeps guest identity and payer separate`);
   // Future reservation stays available outside occupied dates; changing dates clears conflicts.
   await page.goto(baseUrl + '/pos/hotel/stays/create', {waitUntil:'domcontentloaded'});
   const reserveForm = page.locator('form[x-data^="hotelBookingForm"]');

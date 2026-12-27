@@ -690,7 +690,7 @@
         @endif
         @if($showTaxLines)
         <tr>
-            <td class="tot-label">{{ __('pos.receipt_tax') }} ({{ number_format($transaction->tax_rate, 0) }}%{{ $rcptInclusive ? ' incl.' : '' }}):</td>
+            <td class="tot-label">{{ __('pos.receipt_tax') }} ({{ rtrim(rtrim(number_format((float) $transaction->tax_rate, 2, '.', ''), '0'), '.') }}%{{ $rcptInclusive ? ' incl.' : '' }}):</td>
             <td class="tot-value">{{ number_format($transaction->tax_amount, 2) }}</td>
         </tr>
         @endif

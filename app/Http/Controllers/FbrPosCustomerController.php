@@ -64,6 +64,11 @@ class FbrPosCustomerController extends Controller
                     ->orWhere('city', 'like', $like)
                     ->orWhere('cnic', 'like', $like)
                     ->orWhere('ntn', 'like', $like);
+                // The checkout handoff may use a different spelling of the same
+                // number, including an inactive profile stored with +92.
+                if (\App\Services\PosCustomerPhoneIdentity::completeCheckoutPhone($q)) {
+                    $w->orWhere(fn ($phone) => \App\Services\PosCustomerPhoneIdentity::constrain($phone, 'phone', $q, false));
+                }
             });
         }
         $totalCount = PosCustomer::where('company_id', $companyId)->count();

@@ -27,7 +27,11 @@ class PosLiveVideoIssueRegressionTest extends TestCase
         $end = strpos($blade, 'async processPaymentManual(', $start);
         $payment = substr($blade, $start, $end - $start);
 
-        $this->assertStringContainsString('if (!this.payAttemptUuid) this.payAttemptUuid = this._newOfflineUuid()', $payment);
+        // Reserve a key once. An unsent draft may be corrected, but a lost
+        // response must keep the original key and contact for the retry.
+        $this->assertSame(1, substr_count($payment, 'this._newOfflineUuid()'));
+        $this->assertStringContainsString('if (!this.payAttemptUuid) this._editablePayKey = this.payAttemptUuid = this._newOfflineUuid()', $payment);
+        $this->assertStringContainsString('this._editablePayKey = null;', $payment);
         $this->assertStringContainsString('const holdRequest = () => this.fetchWithTimeout', $payment);
         $this->assertSame(2, substr_count($payment, 'holdRes = await holdRequest()'));
         $this->assertStringContainsString('window.TXT.pay_network_retry', $payment);
@@ -52,13 +56,15 @@ class PosLiveVideoIssueRegressionTest extends TestCase
             $this->assertStringContainsString('this.selectedCustomer = null', $clear);
             $this->assertStringContainsString('this.customerAddresses = []', $clear);
             $this->assertStringContainsString("this.selectedDeliveryAddress = ''", $clear);
-            $this->assertStringContainsString('@click="clearCustomerInput(); showCustomerPicker = false"', $blade);
+            $this->assertStringContainsString('window.TNPosPhone.contactLocked(this)', $clear);
+            $this->assertStringContainsString('@click="if (window.TNPosPhone.canSwitch($data, null)) { clearCustomerInput(); window.TNPosPhone.clearPicker($data) }"', $blade);
+            $this->assertStringContainsString('ui.showCustomerPicker = false;', file_get_contents(public_path('js/pos-phone-identity.js')));
 
             $method = strpos($blade, '        async selectCustomerWithStats(');
             $this->assertNotFalse($method);
             $enrichment = substr($blade, $method);
             $enrichment = strstr($enrichment, "\n        },", true);
-            $guard = strpos($enrichment, 'if (this.selectedCustomer !== selected || Number(data.customer?.id) !== Number(c.id)) return;');
+            $guard = strpos($enrichment, 'if (this.selectedCustomer !== selected || selected.phone !== lookupPhone || Number(data.customer?.id) !== Number(c.id)) return;');
             $this->assertNotFalse($guard);
             $this->assertLessThan(strpos($enrichment, 'this.customerStats = data.stats'), $guard);
             $this->assertLessThan(strpos($enrichment, 'this.selectedCustomer.address = data.customer.address'), $guard);

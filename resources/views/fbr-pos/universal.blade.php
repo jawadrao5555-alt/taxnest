@@ -1383,12 +1383,13 @@ window.addEventListener('popstate', function() {
                             <template x-if="customerStats && customerStats.is_frequent"><span class="freq-badge">VIP</span></template>
                         </div>
                         <p class="text-[10px] text-purple-600 dark:text-purple-400" x-text="selectedCustomer.phone || window.TXT.no_phone"></p>
+                        <button type="button" data-edit-customer-contact @click="editCustomerContact(selectedCustomer)" class="text-xs font-semibold underline">{{ __('pos.edit') }}</button>
                         {{-- Retail Core (Aug 2026): udhaar balance badge — cashier sees baqaya at a glance --}}
                         <p x-show="(selectedCustomer.khata_balance || 0) > 0" x-cloak class="text-[10px] font-black text-red-600 dark:text-red-400">
                             Udhaar: Rs <span x-text="Number(selectedCustomer.khata_balance || 0).toLocaleString()"></span>
                         </p>
                         @if($canManageKhata)
-                            <a :href="'{{ route('fbrpos.khata', [], false) }}?wasooli_customer=' + encodeURIComponent(selectedCustomer.id)"
+                            <a x-show="selectedCustomer.id" :href="'{{ route('fbrpos.khata', [], false) }}?wasooli_customer=' + encodeURIComponent(selectedCustomer.id)"
                                class="inline-flex mt-1 items-center gap-1 rounded-md bg-emerald-600 px-2 py-1 text-[10px] font-black text-white hover:bg-emerald-700 focus:outline-none focus:ring-2 focus:ring-emerald-400">
                                 {{ __('pos.wasooli_direct_from_sale') }}
                             </a>
@@ -2704,11 +2705,12 @@ window.addEventListener('popstate', function() {
 
     {{-- Legacy popup new-customer modal removed — replaced by inline quick-add form below the phone input (Phase 2 spec: NO popups, INLINE only). --}}
 
-    <div x-show="showCustomerPicker" x-cloak x-transition.opacity class="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4" @click.self="showCustomerPicker = false">
+    @include('pos.partials.order-customer-contact', ['customerApi' => '/fbr-pos/api/customers/'])
+    <div x-show="showCustomerPicker" x-cloak x-transition.opacity class="fixed inset-0 bg-black/50 backdrop-blur-sm z-50 flex items-center justify-center p-4" @click.self="window.TNPosPhone.clearPicker($data)">
         <div class="bg-white dark:bg-gray-900 rounded-2xl shadow-2xl w-full max-w-md max-h-[80vh] overflow-hidden" x-transition.scale.90>
             <div class="p-4 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
                 <h3 class="text-lg font-bold text-gray-900 dark:text-white">{{ __('pos.select_customer') }}</h3>
-                <button @click="showCustomerPicker = false" class="text-gray-400 hover:text-gray-600"><svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg></button>
+                <button @click="window.TNPosPhone.clearPicker($data)" class="text-gray-400 hover:text-gray-600"><svg class="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"/></svg></button>
             </div>
             <div class="p-3 border-b border-gray-100 dark:border-gray-800">
                 <input type="text" x-model="customerSearch" @input="onCustomerPhoneSearch()" placeholder="{{ __('pos.ph_search_name_phone') }}" autocomplete="one-time-code" name="pos_custsearch_nofill" data-lpignore="true" data-form-type="other" data-1p-ignore class="w-full rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-gray-900 dark:text-white text-sm px-3 py-2 focus:ring-blue-500">
@@ -2718,6 +2720,7 @@ window.addEventListener('popstate', function() {
                             <div class="w-8 h-8 rounded-full bg-green-200 dark:bg-green-800 flex items-center justify-center flex-shrink-0"><span class="text-xs font-bold text-green-700" x-text="customerLookupResult.customer.name.charAt(0)"></span></div>
                             <div class="flex-1 min-w-0">
                                 <p class="text-xs font-bold text-green-800 dark:text-green-200" x-text="customerLookupResult.customer.name"></p>
+                                <p class="text-xs font-bold" dir="ltr" x-text="customerLookupResult.customer.phone"></p>
                                 <p class="text-[10px] text-green-600" x-text="customerLookupResult.stats.total_orders + window.TXT.sfx_orders_rs + Number(customerLookupResult.stats.total_spent).toLocaleString() + window.TXT.sfx_spent"></p>
                                 <template x-if="customerLookupResult.customer.address">
                                     <p class="text-[10px] text-green-500 truncate" x-text="'📍 ' + customerLookupResult.customer.address"></p>
@@ -2740,14 +2743,13 @@ window.addEventListener('popstate', function() {
                     @if($canManageKhata)
                         <a x-show="selectedCustomer.id" target="_blank" rel="noopener"
                            :href="@js(route('fbrpos.customers', [], false)) + '?customer_id=' + encodeURIComponent(selectedCustomer.id)"
-                           class="text-xs font-semibold text-blue-700 dark:text-blue-300">{{ __('pos.edit') }}</a>
-                    @else
-                        <button type="button" x-show="selectedCustomer.id" @click="editCustomerName(selectedCustomer)" class="text-xs font-semibold text-blue-700 dark:text-blue-300">{{ __('pos.edit') }}</button>
+                           class="text-xs font-semibold text-blue-700 dark:text-blue-300">{{ __('pos-contact.manage') }}</a>
                     @endif
+                    <button type="button" @click="editCustomerContact(selectedCustomer)" class="text-xs font-semibold text-blue-700 dark:text-blue-300">{{ __('pos.edit') }}</button>
                 </div>
             </template>
             <div class="max-h-[40vh] overflow-y-auto">
-                <button @click="clearCustomerInput(); showCustomerPicker = false" class="w-full flex items-center gap-3 px-4 py-3 hover:bg-gray-50 dark:hover:bg-gray-800 transition border-b border-gray-100 dark:border-gray-800">
+                <button @click="if (window.TNPosPhone.canSwitch($data, null)) { clearCustomerInput(); window.TNPosPhone.clearPicker($data) }" class="w-full flex items-center gap-3 px-4 py-3 hover:bg-gray-50 dark:hover:bg-gray-800 transition border-b border-gray-100 dark:border-gray-800">
                     <div class="w-9 h-9 rounded-full bg-gray-200 dark:bg-gray-700 flex items-center justify-center"><svg class="w-5 h-5 text-gray-500" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M16 7a4 4 0 11-8 0 4 4 0 018 0zM12 14a7 7 0 00-7 7h14a7 7 0 00-7-7z"/></svg></div>
                     <span class="text-sm font-medium text-gray-600 dark:text-gray-400">{{ __('pos.walk_in_customer') }}</span>
                 </button>
@@ -2769,7 +2771,10 @@ window.addEventListener('popstate', function() {
             </div>
             <div class="p-3 border-t border-gray-200 dark:border-gray-700">
                 <div x-show="!showQuickAdd">
-                    <button @click="showQuickAdd = true" class="w-full py-2.5 text-sm font-bold text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/20 rounded-xl hover:bg-blue-100 transition">{{ __('pos.add_new_customer_btn') }}</button>
+                    <button type="button" x-show="!selectedCustomer && !editingCustomerId"
+                            @click="if (window.TNOrderContact?.supported()) window.TNOrderContact.open($data, { phone: customerSearch.trim() }); else showQuickAdd = true"
+                            class="w-full py-2 text-xs font-semibold underline">{{ __('pos-contact.title') }}</button>
+                    <button @click="showQuickAdd = true; quickCustomerPhone = window.TNPosPhone.validContact(customerSearch) ? customerSearch.trim() : ''" class="w-full py-2.5 text-sm font-bold text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-900/20 rounded-xl hover:bg-blue-100 transition">{{ __('pos.add_new_customer_btn') }}</button>
                 </div>
                 <div x-show="showQuickAdd" class="space-y-2">
                     <input type="text" x-model="quickCustomerName" placeholder="{{ __('pos.customer_name_required') }}" autocomplete="one-time-code" name="pos_quickcust_name_nofill" data-lpignore="true" data-form-type="other" data-1p-ignore class="w-full rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-sm px-3 py-2 text-gray-900 dark:text-white focus:ring-blue-500">
@@ -2778,7 +2783,7 @@ window.addEventListener('popstate', function() {
                     <input type="text" x-model="quickCustomerAddress" placeholder="{{ __('pos.ph_address_delivery') }}" autocomplete="one-time-code" name="pos_quickcust_addr_nofill" data-lpignore="true" data-form-type="other" data-1p-ignore class="w-full rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 text-sm px-3 py-2 text-gray-900 dark:text-white focus:ring-blue-500">
                     @endif
                     <div class="flex gap-2">
-                        <button @click="showQuickAdd = false" class="flex-1 py-2 text-xs font-semibold text-gray-500 bg-gray-100 dark:bg-gray-800 rounded-xl">{{ __('pos.cancel') }}</button>
+                        <button @click="cancelQuickAdd()" class="flex-1 py-2 text-xs font-semibold text-gray-500 bg-gray-100 dark:bg-gray-800 rounded-xl">{{ __('pos.cancel') }}</button>
                         <button @click="addQuickCustomer()" class="flex-1 py-2 text-xs font-bold text-white bg-blue-600 rounded-xl hover:bg-blue-700">{{ __('pos.save_btn') }}</button>
                     </div>
                 </div>
@@ -3906,7 +3911,8 @@ $jsEnc = function ($value, $fallback = '[]') {
     return $json === false ? $fallback : $json;
 };
 @endphp
-<script src="/js/pos-phone-identity.js?v=order-customer-20261129"></script>
+<script src="/js/pos-phone-identity.js?v=contact-20261227"></script>
+<script src="/js/pos-order-contact.js?v=20261227"></script>
 <script>
 // OFFLINE-FIRST BOOT (Aug 2026 — PRA port): the service worker may serve this
 // page from SALE_CACHE — bootFpCheck() compares this against
@@ -4035,6 +4041,10 @@ function restaurantPos() {
         searchSuggestions: [],
         showSearchDropdown: false,
         showCustomerPicker: false,
+        pickerRevision: 0,
+        _savedOrderContact: null,
+        savedContactText: @js(__('pos-contact.snapshot')),
+        replaceCustomerText: @js(__('pos-contact.replace')),
         customerSearch: '',
         customerLookupResult: null,
         customerLookupTimer: null,
@@ -4439,9 +4449,12 @@ function restaurantPos() {
         get filteredCustomers() {
             // PERF: cap rendered rows — an uncapped x-for over thousands of
             // customers renders them ALL into the DOM (boot freeze on weak PCs).
-            const q = this.customerSearch.toLowerCase();
+            const q = this.customerSearch.trim().toLowerCase();
             // Task 100: server results (full DB) win when available; the baked
             // subset is only the instant/offline fallback on huge shops.
+            if (q && window.TNPosPhone.canonical(q) && /^[0-9+().\s-]+$/.test(q)) {
+                return (this.pickerServerResults || this.allCustomers).filter(c => window.TNPosPhone.matches(c.phone, q)).slice(0, 50);
+            }
             if (q && this.pickerServerResults) return this.pickerServerResults.slice(0, 50);
             if (!q) return this.allCustomers.slice(0, 50);
             return this.allCustomers.filter(c => c.name.toLowerCase().includes(q) || (c.phone && c.phone.includes(q))).slice(0, 50);
@@ -7056,6 +7069,7 @@ function restaurantPos() {
         },
 
         handleKey(e) {
+            if (document.getElementById('tn-order-contact')?.open) return;
             // ═══════════════════════════════════════════════════════════════
             // Task 565 (mirror of PRA universal): PRINT-CONFIRM YES/NO DIALOG —
             // sab se TOPMOST; khula ho to keyboard SIRF isi ka hai. Enter =
@@ -7501,7 +7515,7 @@ function restaurantPos() {
                 if (this.showNewCustomerModal) { this.showNewCustomerModal = false; return; }
                 if (this.showLowStockPopup) { this.showLowStockPopup = false; return; }
                 if (this.showTablePicker) { this.showTablePicker = false; return; }
-                if (this.showCustomerPicker) { this.showCustomerPicker = false; return; }
+                if (this.showCustomerPicker) { window.TNPosPhone.clearPicker(this); return; }
                 if (this.showCustomerHistory) { this.showCustomerHistory = false; return; }
                 if (this.customerPhoneDropdown) { this.customerPhoneDropdown = false; return; }
                 if (this.cartMode) { this.cartMode = false; this.activeCartIndex = -1; return; }
@@ -7676,6 +7690,10 @@ function restaurantPos() {
         },
 
         onCustomerPhoneSearch() {
+            // Drop both old results synchronously, before the debounce starts.
+            this.customerLookupResult = null;
+            this.pickerServerResults = null;
+            this.pickerRevision = (this.pickerRevision || 0) + 1;
             if (this.customerLookupTimer) clearTimeout(this.customerLookupTimer);
             if (this.pickerSearchTimer) clearTimeout(this.pickerSearchTimer);
             const phone = this.customerSearch.trim();
@@ -7694,31 +7712,35 @@ function restaurantPos() {
             }
         },
 
-        async pickerServerSearch(q) {
+        async pickerServerSearch(q, revision = this.pickerRevision) {
             try {
                 const res = await fetch('/fbr-pos/api/customer-search?q=' + encodeURIComponent(q));
                 const data = await res.json();
-                if (q !== this.customerSearch.trim()) return; // stale-response guard
+                if (revision !== this.pickerRevision || q !== this.customerSearch.trim()) return; // stale-response guard
                 this.pickerServerResults = data.customers || [];
-            } catch (e) { this.pickerServerResults = null; } // OFFLINE → local baked subset
+            } catch (e) { if (revision === this.pickerRevision) this.pickerServerResults = null; } // OFFLINE → local baked subset
         },
 
-        async lookupCustomerByPhone(phone) {
+        async lookupCustomerByPhone(phone, revision = this.pickerRevision) {
             try {
                 const res = await fetch('/fbr-pos/api/customer-lookup?phone=' + encodeURIComponent(phone));
                 const result = await res.json();
-                if (phone === this.customerSearch.trim()) this.customerLookupResult = result;
-            } catch(e) { if (phone === this.customerSearch.trim()) this.customerLookupResult = null; }
+                if (revision === this.pickerRevision && phone === this.customerSearch.trim()) this.customerLookupResult = result;
+            } catch(e) { if (revision === this.pickerRevision && phone === this.customerSearch.trim()) this.customerLookupResult = null; }
         },
 
         selectLookedUpCustomer() {
             if (!this.customerLookupResult || !this.customerLookupResult.found) return;
             const c = this.customerLookupResult.customer;
+            if (!window.TNPosPhone.validContact(this.customerSearch)) return;
+            if (!c?.id || !window.TNPosPhone.matches(c.phone, this.customerSearch) ||
+                !window.TNPosPhone.canSwitch(this, c)) return;
+            if (c.id !== this.selectedCustomer?.id) this.customerNtn = '';
+            this.pendingAddrRestore = window.TNPosPhone.retainedAddress(this, c);
             this.selectedCustomer = c;
             this.customerStats = this.customerLookupResult.stats;
             this.customerPhoneQuery = c.name + (c.phone ? " · " + c.phone : "");
-            this.showCustomerPicker = false;
-            this.customerLookupResult = null;
+            window.TNPosPhone.clearPicker(this);
             this.showToast(window.TXT.customer_prefix + c.name + (this.customerStats.is_frequent ? ' (VIP)' : ''), 'success');
         },
 
@@ -7844,18 +7866,24 @@ function restaurantPos() {
             } catch (e) { this.showToast(window.TXT.could_not_save_address_conn, 'error'); }
         },
 
-        async selectCustomerWithStats(c) {
+        async selectCustomerWithStats(c, resolvedStats = undefined, orderAddress = null, confirmed = false) {
+            if (!confirmed && window.TNPosPhone.validContact(this.customerSearch) &&
+                !window.TNPosPhone.matches(c.phone, this.customerSearch)) return;
+            if (!confirmed && !window.TNPosPhone.canSwitch(this, c)) return;
+            if (confirmed && window.TNPosPhone.snapshotConflict(this, c)) return;
+            if (c.id !== this.selectedCustomer?.id) this.customerNtn = '';
+            this.pendingAddrRestore = window.TNPosPhone.retainedAddress(this, c);
             this.selectedCustomer = { ...c };
-            const selected = this.selectedCustomer;
+            const selected = this.selectedCustomer, lookupPhone = c.phone;
             this.customerStats = null;
             this.customerPhoneQuery = c.name + (c.phone ? " · " + c.phone : "");
-            this.showCustomerPicker = false;
+            window.TNPosPhone.clearPicker(this);
             this.showToast(window.TXT.customer_prefix + c.name, 'success');
             if (c.phone) {
                 try {
                     const res = await fetch('/fbr-pos/api/customer-lookup?phone=' + encodeURIComponent(c.phone));
                     const data = await res.json();
-                    if (this.selectedCustomer !== selected || Number(data.customer?.id) !== Number(c.id)) return;
+                    if (this.selectedCustomer !== selected || selected.phone !== lookupPhone || Number(data.customer?.id) !== Number(c.id)) return;
                     if (data.found) {
                         this.customerStats = data.stats;
                         if (data.customer.address && !this.selectedCustomer.address) {
@@ -7942,7 +7970,7 @@ function restaurantPos() {
             if (q && this.customerPhoneDropdown && matches.length) {
                 const picked = matches.includes(chosen) ? chosen : (full && matches.length === 1 && !this.customerPhoneLookupAmbiguous ? matches[0] : null);
                 if (!picked) return; // Name searches and shared phones require an explicit row choice.
-                this.selectCustomerFromPhone(picked);
+                if (this.selectCustomerFromPhone(picked) === false) return;
                 if (this.guidedFlow) this.flowStep = 'items';
                 return;
             }
@@ -7986,6 +8014,11 @@ function restaurantPos() {
         },
 
         selectCustomerFromPhone(cr) {
+            if (window.TNPosPhone.validContact(this.customerPhoneQuery) &&
+                !window.TNPosPhone.matches(cr.phone, this.customerPhoneQuery)) return false;
+            if (!window.TNPosPhone.canSwitch(this, cr)) return false;
+            if (cr.id !== this.selectedCustomer?.id) this.customerNtn = '';
+            this.pendingAddrRestore = window.TNPosPhone.retainedAddress(this, cr);
             this.selectedCustomer = { id: cr.id, name: cr.name, phone: cr.phone, address: cr.address };
             this.customerStats = cr.stats || null;
             this.customerPhoneQuery = cr.name + (cr.phone ? ' · ' + cr.phone : '');
@@ -7995,7 +8028,14 @@ function restaurantPos() {
             this.$nextTick(() => { this.$refs.searchInput?.focus(); });
         },
 
+        editCustomerContact(customer) {
+            if (window.TNOrderContact?.supported()) return window.TNOrderContact.open(this, customer);
+            if (customer?.id) this.editCustomerName(customer);
+        },
         async editCustomerName(cr) {
+            if (cr?.id && cr.id === this.selectedCustomer?.id && window.TNOrderContact?.supported()) {
+                return window.TNOrderContact.open(this, this.selectedCustomer);
+            }
             if (!cr || this.editingCustomerId) return;
             const entered = window.prompt(window.TXT.edit_customer_name, cr.name || '');
             if (entered === null) return;
@@ -8030,9 +8070,10 @@ function restaurantPos() {
         },
 
         async saveNewCustomer() {
-            if (this.savingCustomer) return;
+            if (this.savingCustomer || window.TNPosPhone.contactLocked(this)) return;
             const name = this.newCustomerName.trim();
             const phone = this.newCustomerPhone;
+            if (phone.length > 20 || !window.TNPosPhone.validContact(phone)) { this.showToast(window.TXT.customer_contact_invalid, 'error'); return; }
             const address = this.newCustomerAddress.trim();
             if (!name) { this.showToast(window.TXT.customer_name_required, 'error'); this.$refs.newCustomerNameInput?.focus(); return; }
             const customer = this.selectedCustomer;
@@ -8050,6 +8091,7 @@ function restaurantPos() {
             const incoming = draft && window.TNPosPhone.canonical(draft.incoming);
             if (draft && customer && !(incoming && incoming === window.TNPosPhone.canonical(customer.phone)) &&
                 !confirm(window.TXT.replace_order_customer)) return;
+            if (!draft && !window.TNPosPhone.canSwitch(this, { name, phone, address })) return;
             this.savingCustomer = true;
             try {
                 const res = await fetch('{{ route("fbrpos.api.customer-store") }}', {
@@ -8059,6 +8101,8 @@ function restaurantPos() {
                 const data = await res.json();
                 if (data.success) {
                     if (this.cart !== order || this.selectedCustomer !== customer || !current()
+                        || (!this.showNewCustomerInline && !this.showNewCustomerModal)
+                        || window.TNPosPhone.contactLocked(this)
                         || phone !== this.newCustomerPhone || address !== this.newCustomerAddress.trim()
                         || name !== this.newCustomerName.trim()) return;
                     if (draft && (!incoming || window.TNPosPhone.canonical(data.customer?.phone) !== incoming ||
@@ -8068,11 +8112,19 @@ function restaurantPos() {
                         this.showToast(window.TXT.customer_contact_changed, 'error');
                         return;
                     }
+                    if (!data.customer?.id || !window.TNPosPhone.matches(data.customer.phone, phone)) {
+                        this.showToast(window.TXT.customer_contact_changed, 'error'); return;
+                    }
+                    if (window.TNPosPhone.snapshotConflict(this, data.customer)) return;
+                    if (data.existing && (!customer || !name || name !== data.customer.name) &&
+                        !window.confirm(window.TXT.customer_found_prefix + data.customer.name + ' · ' + data.customer.phone + '\n' + (address || data.customer.address || '') + '\n' + this.replaceCustomerText)) return;
                     this._callerCustomerDraft = null;
+                    const destination = address || window.TNPosPhone.retainedAddress(this, data.customer) || '';
+                    this.customerNtn = '';
                     this.selectedCustomer = { id: data.customer.id, name: data.customer.name, phone: data.customer.phone, address: data.customer.address };
                     this.pendingAddrRestore = null;
                     this._typedAddressCustomer = this.selectedCustomer;
-                    this.selectedDeliveryAddress = address;
+                    this.selectedDeliveryAddress = destination;
                     this.customerStats = { total_orders: 0, total_spent: 0, is_frequent: false, last_order_date: null };
                     this.customerPhoneQuery = data.customer.name + (data.customer.phone ? ' · ' + data.customer.phone : '');
                     if (this.guidedFlow) this.flowStep = 'items';
@@ -8081,7 +8133,8 @@ function restaurantPos() {
                     this.customerPhoneDropdown = false;
                     this.customerPhoneResults = [];
                     if (!data.existing && this.allCustomers) this.allCustomers.push(data.customer);
-                    this.showToast(window.TXT.new_customer_prefix + data.customer.name, 'success');
+                    if (data.existing) window.TNPosPhone.refreshStats(this, this.selectedCustomer, '/fbr-pos/api/customer-lookup');
+                    this.showToast((data.existing ? window.TXT.customer_found_prefix : window.TXT.new_customer_prefix) + data.customer.name, 'success');
                     this.$nextTick(() => { this.$refs.searchInput?.focus(); });
                 } else { this.showToast(data.message || window.TXT.failed_save_customer, 'error'); }
             } catch(e) { this.showToast(window.TXT.network_error, 'error'); }
@@ -8089,6 +8142,10 @@ function restaurantPos() {
         },
 
         clearCustomerInput() {
+            if (window.TNPosPhone.contactLocked(this)) {
+                this.showToast(window.TXT.customer_contact_changed, 'error');
+                return false;
+            }
             this._callerCustomerDraft = null;
             this.customerPhoneQuery = '';
             this.customerPhoneResults = [];
@@ -8098,6 +8155,7 @@ function restaurantPos() {
             this.newCustomerAddress = '';
             this.newCustomerPhone = '';
             this.selectedCustomer = null;
+            this.customerNtn = '';
             this.customerStats = null;
             this.customerAddresses = [];
             this.selectedDeliveryAddress = '';
@@ -9572,6 +9630,7 @@ function restaurantPos() {
                         discount_type: this.discountType,
                         discount_value: this.discountValue,
                         show_discount: this.showDiscount,
+                        delivery_address: this.orderType === 'delivery' ? this.selectedDeliveryAddress : null,
                     },
                     customer_id: this.selectedCustomer?.id || null,
                     customer_name: this.selectedCustomer?.name || null,
@@ -9619,11 +9678,13 @@ function restaurantPos() {
                 this.showDiscount = !!cd.show_discount;
                 // Use the stored identity even if the live master later changes.
                 if (data.customer_id || data.customer_phone || data.customer_name) {
-                    const live = (this.allCustomers || []).find(c => c.id == data.customer_id);
+                    const live = data.customer_id ? (this.allCustomers || []).find(c => c.id == data.customer_id) : null;
+                    this.pendingAddrRestore = cd.delivery_address || null;
                     this.selectedCustomer = { ...live, id: data.customer_id || null, name: data.customer_name || window.TXT.customer_word, phone: data.customer_phone || '' };
                     this.customerPhoneQuery = this.selectedCustomer.phone || this.selectedCustomer.name || '';
                 }
                 this.activeDraftId = d.id;
+                this._savedOrderContact = this.selectedCustomer ? { ...this.selectedCustomer } : null;
                 this.startDraftLockRenewal(); // hold the edit lock while the cart is open
                 this.showDrafts = false;
                 this.fixCartIndex();
@@ -9882,6 +9943,11 @@ function restaurantPos() {
             } catch (e) { console.error('recallOrder', e); this.showToast(window.TXT.network_error, 'error'); return false; }
         },
 
+        cancelQuickAdd() {
+            this.pickerRevision = (this.pickerRevision || 0) + 1;
+            this.showQuickAdd = false;
+            this.quickCustomerName = this.quickCustomerPhone = this.quickCustomerAddress = '';
+        },
         async addQuickCustomer() {
             if (!this.quickCustomerName.trim() || !this.quickCustomerPhone.trim()) {
                 this.showToast(window.TXT.name_phone_required, 'error'); return;
@@ -9889,8 +9955,12 @@ function restaurantPos() {
             const name = this.quickCustomerName.trim();
             const phone = this.quickCustomerPhone.trim();
             const address = this.quickCustomerAddress.trim();
-            const order = this.cart, customer = this.selectedCustomer;
+            if (phone.length > 20 || !window.TNPosPhone.validContact(phone)) { this.showToast(window.TXT.customer_contact_invalid, 'error'); return; }
+            if (!window.TNPosPhone.canSwitch(this, { name, phone, address })) return;
+            const order = this.cart, customer = this.selectedCustomer, revision = this.pickerRevision;
             const current = () => this.cart === order && this.selectedCustomer === customer && this.showQuickAdd
+                && this.showCustomerPicker && revision === this.pickerRevision
+                && !window.TNPosPhone.contactLocked(this)
                 && this.quickCustomerName.trim() === name && this.quickCustomerPhone.trim() === phone && this.quickCustomerAddress.trim() === address;
             try {
                 const res = await fetch('{{ route("fbrpos.api.customer-store") }}', {
@@ -9899,15 +9969,21 @@ function restaurantPos() {
                 });
                 const data = await res.json();
                 if (!current()) return;
-                if (data.customer || data.success) {
-                    const cust = data.customer || { id: Date.now(), name, phone, address };
+                if (data.success && data.customer?.id && window.TNPosPhone.matches(data.customer.phone, phone)) {
+                    const cust = data.customer;
+                    if (window.TNPosPhone.snapshotConflict(this, cust)) return;
+                    if (data.existing && (!customer || !name || name !== cust.name) &&
+                        !window.confirm(window.TXT.customer_found_prefix + cust.name + ' · ' + cust.phone + '\n' + (address || cust.address || '') + '\n' + this.replaceCustomerText)) return;
                     if (!data.existing) this.allCustomers.push(cust);
+                    const destination = address || window.TNPosPhone.retainedAddress(this, cust) || '';
                     this.selectedCustomer = { ...cust }; this.showQuickAdd = false;
                     this.pendingAddrRestore = null;
                     this._typedAddressCustomer = this.selectedCustomer;
-                    this.selectedDeliveryAddress = address;
+                    this.selectedDeliveryAddress = destination;
                     this.customerPhoneQuery = cust.phone || cust.name;
-                    this.quickCustomerName = ''; this.quickCustomerPhone = ''; this.quickCustomerAddress = ''; this.showCustomerPicker = false;
+                    window.TNPosPhone.clearPicker(this);
+                    this.customerNtn = '';
+                    window.TNPosPhone.refreshStats(this, this.selectedCustomer, '/fbr-pos/api/customer-lookup');
                     this.showToast(data.existing ? window.TXT.customer_found_prefix + cust.name : window.TXT.customer_added_prefix + cust.name, 'success');
                 } else { this.showToast(data.message || window.TXT.failed_word, 'error'); }
             } catch (e) { this.showToast(window.TXT.error_adding_customer, 'error'); }
@@ -10255,7 +10331,7 @@ function restaurantPos() {
         // Shared by the popup AND the recent-calls panel rows.
         callerBillFrom(ev) {
             const phone = this.callerNumberOf(ev);
-            if (!phone || ev.ambiguous || ev.inactive) return false;
+            if (!phone || ev.ambiguous || ev.inactive || window.TNPosPhone.contactLocked(this)) return false;
             const active = this.selectedCustomer;
             const match = window.TNPosPhone.verifiedCallerMatch(ev);
             const key = window.TNPosPhone.canonical(phone);
@@ -10265,11 +10341,12 @@ function restaurantPos() {
                 return false;
             }
             if (sameNumber && (active.id || !match?.customer_id)) return true;
-            if (active && !sameNumber && !confirm(window.TXT.replace_order_customer)) return false;
-            this.pendingAddrRestore = null;
+            if (active && (!sameNumber || !active.id) && !confirm(window.TXT.replace_order_customer)) return false;
             const name = match?.name || ev?.name || '';
+            if (match?.customer_id && window.TNPosPhone.snapshotConflict(this, {id: match.customer_id, name, phone})) return false;
+            this.customerNtn = ''; this.pendingAddrRestore = null;
             if (match?.customer_id) {
-                this.selectCustomerWithStats({ id: match.customer_id, name, phone, address: match.address || '' });
+                this.selectCustomerWithStats({ id: match.customer_id, name, phone, address: match.address || '' }, undefined, null, true);
             } else {
                 this.selectedCustomer = { id: null, name: name || phone, phone };
                 this.customerStats = null;

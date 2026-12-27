@@ -18,6 +18,7 @@ return [
     'refund_note' => 'A credit note reduces sales; it does not by itself prove cash was paid back. Aggregates cannot recover deleted bill details. Optional support-copy consent and retention are unchanged.',
     'detail_note' => 'The charts and invoice lists below describe available bill detail only, using their displayed periods. Gross-sales analytics exclude returns. Use the reconciliation above for net amounts and retained deleted-sale totals.',
     'prepare_archive' => 'Prepare resumable download',
+    'sales_archive_range' => 'The archive and CSV use the applied dates :from to :to. Select :apply after changing dates.',
     'archive_title' => 'Reconciliation download',
     'archive_expiry' => 'Available until :at.',
     'archive_partial' => 'Partial source evidence: :count known gaps. Missing figures have not been estimated.',

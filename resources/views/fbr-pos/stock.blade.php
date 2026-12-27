@@ -599,9 +599,14 @@
                         class="px-3 py-1.5 rounded-lg border border-gray-300 dark:border-gray-600 text-xs font-bold text-gray-600 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-700">{{ __('pos.stock_corr_clear_filters') }}</button>
             </div>
         </div>
-        <p x-show="corrections.length === 0 && !corrFiltering()" x-cloak class="text-sm text-gray-400 text-center py-6 px-4">{{ __('pos.stock_corr_empty') }}</p>
-        <p x-show="corrections.length === 0 && corrFiltering()" x-cloak class="text-sm text-gray-400 text-center py-6 px-4">{{ __('pos.stock_corr_no_results') }}</p>
-        <table class="w-full text-sm table-cards" x-show="corrections.length > 0">
+        <p x-show="corrFailed && corrMatches()" role="alert" x-cloak class="text-sm text-center py-3">
+            {{ __('pos.error_word') }}
+            <button type="button" class="underline" @click="fetchCorrections(corrPage === 0)">{{ __('pos.retry_word') }}</button>
+        </p>
+        <p x-show="corrLoading && corrPage === 0" role="status" x-cloak class="text-sm text-center py-3">{{ __('pos.stock_mov_loading') }}</p>
+        <p x-show="corrMatches() && !corrFailed && !corrLoading && corrections.length === 0 && !corrFiltering()" x-cloak class="text-sm text-gray-400 text-center py-6 px-4">{{ __('pos.stock_corr_empty') }}</p>
+        <p x-show="corrMatches() && !corrFailed && !corrLoading && corrections.length === 0 && corrFiltering()" x-cloak class="text-sm text-gray-400 text-center py-6 px-4">{{ __('pos.stock_corr_no_results') }}</p>
+        <table class="w-full text-sm table-cards" x-show="corrMatches() && corrections.length > 0">
             <thead class="bg-gray-50 dark:bg-gray-700 text-left">
                 <tr>
                     <th class="px-4 py-2">{{ __('pos.stock_mov_col_date') }}</th>
@@ -637,7 +642,7 @@
                 </template>
             </tbody>
         </table>
-        <div class="px-4 py-3 border-t border-gray-100 dark:border-gray-700 text-center" x-show="corrHasMore" x-cloak>
+        <div class="px-4 py-3 border-t border-gray-100 dark:border-gray-700 text-center" x-show="corrMatches() && !corrFailed && corrHasMore" x-cloak>
             <button type="button" @click="loadMoreCorrections()" :disabled="corrLoading"
                     class="px-4 py-2 rounded-lg border border-gray-300 dark:border-gray-600 text-sm font-bold text-gray-700 dark:text-gray-200 hover:bg-gray-50 dark:hover:bg-gray-700 disabled:opacity-50">
                 <span x-show="!corrLoading">{{ __('pos.stock_mov_load_more') }}</span>
@@ -1014,11 +1019,24 @@ function stockPage() {
         corrQ: '',
         corrDate: '',
         corrSeq: 0,
+        corrFailed: false,
+        corrAppliedQ: '',
+        corrAppliedDate: '',
+        corrMatches() { return this.corrQ.trim() === this.corrAppliedQ && this.corrDate === this.corrAppliedDate; },
         corrFiltering() { return this.corrQ.trim() !== '' || this.corrDate !== ''; },
         searchCorrections() { this.fetchCorrections(true); },
         loadMoreCorrections() { this.fetchCorrections(false); },
         async fetchCorrections(reset) {
+            if (!reset && (this.corrLoading || !this.corrMatches() || !this.corrHasMore)) return;
             const seq = ++this.corrSeq;
+            this.corrFailed = false;
+            if (reset) {
+                this.corrAppliedQ = this.corrQ.trim();
+                this.corrAppliedDate = this.corrDate;
+                this.corrections = [];
+                this.corrPage = 0;
+                this.corrHasMore = false;
+            }
             this.corrLoading = true;
             const page = reset ? 1 : this.corrPage + 1;
             try {
@@ -1027,14 +1045,19 @@ function stockPage() {
                 const res = await fetch(`{{ route('fbrpos.stock.corrections', [], false) }}?` + params.toString(), {
                     headers: { 'Accept': 'application/json' },
                 });
-                if (!res.ok || seq !== this.corrSeq) return;
+                if (seq !== this.corrSeq) return;
+                if (!res.ok) throw new Error('Corrections request failed');
                 const data = await res.json();
                 if (seq !== this.corrSeq) return; // stale response — a newer filter superseded it
+                if (data.page !== page || !Array.isArray(data.corrections) || typeof data.has_more !== 'boolean') {
+                    throw new Error('Invalid corrections page');
+                }
                 if (reset) { this.corrections = data.corrections; }
                 else { this.corrections = this.corrections.concat(data.corrections); }
                 this.corrPage = page;
                 this.corrHasMore = data.has_more;
             } catch (e) {
+                if (seq === this.corrSeq) this.corrFailed = true;
             } finally {
                 if (seq === this.corrSeq) this.corrLoading = false;
             }

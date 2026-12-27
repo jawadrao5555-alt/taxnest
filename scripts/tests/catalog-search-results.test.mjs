@@ -2,6 +2,8 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
+import './customer-history-selection.test.mjs';
+import './fbr-stock-corrections.test.mjs';
 const source=fs.readFileSync(new URL('../../resources/views/pos/universal.blade.php',import.meta.url),'utf8');
 function method(name) {
  const start=source.search(new RegExp('^        (?:async )?'+name+'\\(', 'm'));

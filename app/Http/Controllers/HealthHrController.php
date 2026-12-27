@@ -471,7 +471,11 @@ class HealthHrController extends Controller
         }
 
         $data['is_paid'] = (bool) ($data['is_paid'] ?? true);
-        $data['holiday_date'] = Carbon::parse($data['holiday_date'])->toDateString();
+        $date = Carbon::parse($data['holiday_date']);
+        if (HealthAttendanceService::isMonthLocked($this->companyId(), (int) $date->year, (int) $date->month)) {
+            return back()->with('error', __('health.hr_month_locked'));
+        }
+        $data['holiday_date'] = $date->toDateString();
 
         HealthHoliday::create($data + ['company_id' => $this->companyId()]);
 

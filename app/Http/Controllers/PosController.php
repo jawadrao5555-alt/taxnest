@@ -18512,16 +18512,11 @@ class PosController extends Controller
         $dateTo       = null;
         $rangeError   = null;
 
-        if ($request->filled('date_from') && $request->filled('date_to')) {
-            try {
-                $dateFrom = \Carbon\Carbon::parse($request->get('date_from'))->toDateString();
-                $dateTo   = \Carbon\Carbon::parse($request->get('date_to'))->toDateString();
-            } catch (\Throwable $e) {
+        if ($request->hasAny(['date_from', 'date_to'])) {
+            [$dateFrom, $dateTo] = self::hazriPayrollDates($request);
+            if ($dateFrom === null) {
                 $rangeError = __('pos.payroll_range_invalid');
-                $dateFrom = $dateTo = null;
-            }
-
-            if ($dateFrom && $dateTo) {
+            } else {
                 try {
                     [$rangeRows, $rangeBioRows] = $this->buildHazriRangeSummary($companyId, $dateFrom, $dateTo);
                 } catch (\InvalidArgumentException $e) {
@@ -18545,6 +18540,22 @@ class PosController extends Controller
         ));
     }
 
+    /** @return array{0: ?string, 1: ?string} Both endpoints must be real ISO calendar dates. */
+    private static function hazriPayrollDates(Request $request): array
+    {
+        $from = $request->input('date_from');
+        $to = $request->input('date_to');
+        foreach ([$from, $to] as $date) {
+            if (!is_string($date)
+                || !preg_match('/\A([0-9]{4})-([0-9]{2})-([0-9]{2})\z/', $date, $parts)
+                || !checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1])) {
+                return [null, null];
+            }
+        }
+
+        return [$from, $to];
+    }
+
     /**
      * Payroll PDF export — same gates as hazriReport.
      * GET /reports/hazri/payroll-pdf?date_from=YYYY-MM-DD&date_to=YYYY-MM-DD
@@ -18561,18 +18572,9 @@ class PosController extends Controller
         }
         $company = Company::find($companyId);
 
-        $dateFrom = $request->get('date_from');
-        $dateTo   = $request->get('date_to');
-
-        try {
-            $dateFrom = $dateFrom ? \Carbon\Carbon::parse($dateFrom)->toDateString() : null;
-            $dateTo   = $dateTo   ? \Carbon\Carbon::parse($dateTo)->toDateString()   : null;
-        } catch (\Throwable $e) {
+        [$dateFrom, $dateTo] = self::hazriPayrollDates($request);
+        if ($dateFrom === null) {
             abort(400, __('pos.payroll_range_invalid'));
-        }
-
-        if (!$dateFrom || !$dateTo) {
-            abort(400, 'Date range required.');
         }
 
         try {

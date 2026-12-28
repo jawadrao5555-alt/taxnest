@@ -19,6 +19,8 @@ final class PublishedAgentDownloadRefreshTest extends TestCase
     private const API = 'https://api.github.com/repos/'.self::SOURCE.'/releases/tags/v1.13.23';
     private const ASSETS = self::BASE.'download/v1.13.23/';
 
+    private array $manifestTimeoutAttempts = [];
+
     private function fakeBuild(string $scenario = 'ok'): void
     {
         $sha = str_repeat('a', 40);
@@ -83,6 +85,8 @@ final class PublishedAgentDownloadRefreshTest extends TestCase
             }
             if ($request->url() === self::ASSETS.'release-manifest.json') {
                 if ($scenario === 'manifest-timeout') {
+                    // A synchronous throw happens before Laravel records a response pair.
+                    $this->manifestTimeoutAttempts[] = [$request->method(), $request->url()];
                     throw new \Illuminate\Http\Client\ConnectionException('Fictional manifest timeout');
                 }
                 if ($scenario === 'raced') {
@@ -177,7 +181,12 @@ final class PublishedAgentDownloadRefreshTest extends TestCase
         $this->assertSame('v1.13.23', $info['tag']);
         $this->assertFalse($info['available']);
         $this->assertSame([], $info['assets']);
-        Http::assertSent(fn (Request $r) => $r->url() === self::ASSETS.'release-manifest.json');
+        $this->assertSame([['GET', self::ASSETS.'release-manifest.json']], $this->manifestTimeoutAttempts);
+        $this->assertArrayNotHasKey('exe', $info);
+        $this->assertArrayNotHasKey('zip', $info);
+        $this->assertArrayNotHasKey('legacy_zip', $info);
+        $this->get(route('public.agent.download', ['type' => 'zip']))
+            ->assertStatus(503)->assertJsonPath('reason', 'manifest_unreadable');
         Http::assertSent(fn (Request $r) => str_contains($r->url(), '/nestpos-releases/releases/download/v1.13.22/'));
     }
 

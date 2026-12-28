@@ -29,7 +29,14 @@
                             </td>
                         </tr>
                     @empty
-                        <tr><td colspan="4">No attendance corrections.</td></tr>
+                        @if ($rows->total() > 0)
+                            <tr><td colspan="4">
+                                No attendance corrections on this page.
+                                <a href="{{ $rows->url(1) }}">Go to first page</a>
+                            </td></tr>
+                        @else
+                            <tr><td colspan="4">No attendance corrections.</td></tr>
+                        @endif
                     @endforelse
                 </tbody>
             </table>

@@ -155,6 +155,13 @@ final class AgentReleaseInventory
                 if ($exact !== null && ($tag !== $exact || $resp->json('draft') !== false || $resp->json('prerelease') !== false)) {
                     continue;
                 }
+                // Preserve a known version if fetching its manifest throws. Otherwise
+                // a validated older mirror could become the newest candidate.
+                $slot = count($candidates);
+                $candidates[] = [
+                    'repo' => $repo, 'tag' => $tag, 'version' => $version,
+                    'validated' => null, 'reason' => 'manifest_unreadable',
+                ];
                 $assets = collect($resp->json('assets', []))->map(fn($a) => [
                     'name' => $a['name'] ?? null,
                     'url' => $a['browser_download_url'] ?? null,
@@ -188,13 +195,8 @@ final class AgentReleaseInventory
                     $validated = null;
                     $reason = 'manifest_source_mismatch';
                 }
-                $candidates[] = [
-                    'repo' => $repo,
-                    'tag' => $tag,
-                    'version' => $version,
-                    'validated' => $validated,
-                    'reason' => $validated ? null : $reason,
-                ];
+                $candidates[$slot]['validated'] = $validated;
+                $candidates[$slot]['reason'] = $validated ? null : $reason;
             } catch (\Throwable) {
                 // Never advertise an unchecked mirror when the release
                 // host/API is unavailable.

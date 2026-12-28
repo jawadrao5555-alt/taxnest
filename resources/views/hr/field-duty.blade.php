@@ -14,7 +14,7 @@
                         <td>{{ $duty->assignment_note }}</td>
                         <td>
                             <p>{{ $duty->status === 'requested' ? 'Pending review' : ucfirst($duty->status) }}</p>
-                            @if ($duty->decision_note)<p>{{ $duty->decision_note }}</p>@endif
+                            @if ($duty->decision_note !== null && $duty->decision_note !== '')<p>{{ $duty->decision_note }}</p>@endif
                             @if ($team && $duty->status === 'requested' && (int) $duty->requested_by !== $actor)
                                 <form method="POST" action="{{ route('hr.field-duty.review', ['organization' => $workspace->id, 'fieldDuty' => $duty->id]) }}">
                                     @csrf @method('PATCH')

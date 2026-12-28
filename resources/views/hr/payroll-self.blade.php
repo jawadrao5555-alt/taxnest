@@ -7,7 +7,11 @@
         @forelse ($payslips as $payslip)
             <p><a href="{{ route('hr.payroll.own.show', [$workspace->id, $payslip->period_id, $payslip->id]) }}">{{ $payslip->period->month->format('F Y') }} payslip</a></p>
         @empty
-            <p>No approved payslips yet.</p>
+            @if($payslips->total() > 0)
+                <p>No approved payslips on this page. <a href="{{ $payslips->url(1) }}">Go to first page</a></p>
+            @else
+                <p>No approved payslips yet.</p>
+            @endif
         @endforelse
         <div class="pagination">{{ $payslips->links() }}</div>
     </section>

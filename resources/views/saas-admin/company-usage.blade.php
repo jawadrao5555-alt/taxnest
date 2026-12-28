@@ -139,7 +139,11 @@
                         </td></tr>
                     @endif
                     @empty
+                    @if($companies->isEmpty() && $companies->total() > 0)
+                    <tr><td colspan="7" class="px-4 py-12 text-center text-gray-500 dark:text-gray-400">No companies on this page. <a class="underline" href="{{ $companies->url(1) }}">Return to the first page</a></td></tr>
+                    @else
                     <tr><td colspan="7" class="px-4 py-12 text-center text-gray-500 dark:text-gray-400">No usage data yet.</td></tr>
+                    @endif
                     @endforelse
                 </tbody>
             </table>

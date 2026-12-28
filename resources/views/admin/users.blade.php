@@ -74,7 +74,7 @@
                         </tr>
                     </thead>
                     <tbody class="divide-y divide-gray-200 dark:divide-gray-700">
-                        @foreach($users as $user)
+                        @forelse($users as $user)
                         <tr class="hover:bg-gray-50 dark:hover:bg-gray-800 dark:bg-gray-800">
                             <td class="px-6 py-4 text-sm font-medium text-gray-900">{{ $user->name }}</td>
                             <td class="px-6 py-4 text-sm text-gray-600 dark:text-gray-400">{{ $user->email }}</td>
@@ -91,7 +91,15 @@
                             <td class="px-6 py-4 text-sm text-gray-600 dark:text-gray-400">{{ $user->company->name ?? '-' }}</td>
                             <td class="px-6 py-4 text-sm text-gray-500 dark:text-gray-400">{{ $user->created_at->format('d M Y') }}</td>
                         </tr>
-                        @endforeach
+                        @empty
+                        <tr><td colspan="5" class="px-6 py-4 text-center">
+                            @if($users->total() > 0)
+                                No users on this page. <a class="underline" href="{{ $users->url(1) }}">Return to the first page</a>
+                            @else
+                                No users found.
+                            @endif
+                        </td></tr>
+                        @endforelse
                     </tbody>
                 </table>
                 </div>

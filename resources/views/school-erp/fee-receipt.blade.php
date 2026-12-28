@@ -5,7 +5,7 @@
         <p>{{ $record->display_name }} · {{ $record->student_reference }}</p>
         <p>{{ $record->label }} · FEE-{{ $record->invoice_id }}</p>
         <p>PKR {{ number_format($record->amount_paisa / 100, 2) }} · {{ __('school_erp_fees.'.$record->method) }}</p>
-        @if($record->reference)
+        @if($record->reference !== null && $record->reference !== '')
             <p>{{ __('school_erp_fees.reference') }} · {{ $record->reference }}</p>
         @endif
         <p>{{ $record->created_at }}</p>

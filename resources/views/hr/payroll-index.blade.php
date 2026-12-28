@@ -26,7 +26,13 @@
                             <td>{{ $period->isApproved() ? 'Approved' : 'Draft' }}</td>
                         </tr>
                     @empty
-                        <tr><td colspan="3">No payroll periods yet.</td></tr>
+                        <tr><td colspan="3">
+                        @if($periods->total() > 0)
+                            No payroll periods on this page. <a href="{{ $periods->url(1) }}">Go to first page</a>
+                        @else
+                            No payroll periods yet.
+                        @endif
+                        </td></tr>
                     @endforelse
                 </tbody>
             </table>

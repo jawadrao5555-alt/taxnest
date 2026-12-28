@@ -1902,4 +1902,36 @@ class HealthAuditWorkspaceTest extends TestCase
         $this->assertFalse($result['intact']);
         $this->assertContains((int) $last, $result['altered_ids']);
     }
+
+    public function test_six_views_audit_recovery_preserves_ward_and_zero_search(): void
+    {
+        $ward = $this->department('Radiology');
+        $other = $this->department('Cardiology');
+        $reader = $this->wardAuditor($ward, 'ward.recovery@example.test');
+        $path = '/health/audit/trail';
+        $filters = ['date_from' => today()->subDay()->toDateString(), 'date_to' => today()->toDateString(),
+            'category' => 'billing', 'actor_user_id' => (string) $this->owner->id, 'q' => '0'];
+        $url = $path.'?'.http_build_query($filters + ['page' => 2]);
+        foreach ([[$other, 'HIDDEN-0'], [$ward, 'UNMATCHED'], [$ward, 'VISIBLE-0']] as $id => [$dept, $label]) {
+            if ($id === 2) {
+                $empty = $this->actingAs($reader, 'health')->get($url)->assertOk()
+                    ->assertSeeText(__('health.audit_no_events'))->assertDontSeeText('HIDDEN-0');
+                $this->assertSame(0, $empty->viewData('events')->total());
+                $empty->assertDontSee('href="'.e($empty->viewData('events')->url(1)).'"', false);
+            }
+            HealthAuditRecorder::record('billing.charge.created', [
+                'company_id' => $this->companyId(), 'actor' => $this->owner,
+                'health_department_id' => $dept->id, 'entity_type' => 'health_charges',
+                'entity_id' => $id + 1, 'entity_label' => $label,
+            ]);
+        }
+        $page = $this->get($url)->assertOk()->assertDontSeeText(__('health.audit_no_events'));
+        $this->assertSame(1, $page->viewData('events')->total());
+        $link = $page->viewData('events')->url(1);
+        parse_str(parse_url($link, PHP_URL_QUERY), $query);
+        $this->assertEquals($filters + ['page' => '1'], $query);
+        $page->assertSee('href="'.e($link).'"', false)->assertSeeText(__('health.audit_trail_title').' (1 / 1)');
+        $this->get($link)->assertOk()->assertSeeText('VISIBLE-0')
+            ->assertDontSeeText('HIDDEN-0')->assertDontSeeText('UNMATCHED');
+    }
 }

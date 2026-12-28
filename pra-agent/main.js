@@ -572,18 +572,19 @@ const counterResume = require('./src/local-core/counter-resume');
 let resumedPage = null;
 // Retain only an in-memory retry intent from an already configured primary.
 let scopeAttempt = null;
-function retryLocation(a) {
+function retryLocation(a, waitingForOpen = false) {
   try {
     const cfg = store.get('config') || {};
     if (scopeAttempt !== a || trustedPosScope || isQuitting || updateInProgress ||
         a.generation !== trustedScopeGeneration || !a.isCurrent || !a.isCurrent() ||
         primarySession(a.ses,a.origin)?.win !== a.win || a.win.isDestroyed() ||
-        a.win.webContents !== a.contents || !a.runtime || a.runtime !== coreRuntime ||
-        a.runtime.store.readOnly || a.runtime.store.storageFull ||
+        a.win.webContents !== a.contents || a.runtime !== coreRuntime ||
+        (!a.runtime && !waitingForOpen) ||
+        (a.runtime && (a.runtime.store.readOnly || a.runtime.store.storageFull ||
+          a.runtime.companyId !== String(a.company) || a.runtime.deviceUid !== a.device)) ||
         !a.company || !a.device || !a.apiKey || cfg.companyId !== a.company ||
         cfg.apiKey !== a.apiKey || cfg.serverUrl !== a.server ||
-        a.runtime.companyId !== String(a.company) || getDeviceUid() !== a.device ||
-        a.runtime.deviceUid !== a.device) return null;
+        getDeviceUid() !== a.device) return null;
     const url = new URL(a.contents.getURL());
     if (url.protocol !== 'https:' || url.origin !== a.origin) return null;
     if (/^\/pos\/invoice\/create\/?$/.test(url.pathname)) return 'sale';
@@ -681,9 +682,10 @@ async function refreshTrustedPosScope(ses, origin, confirmedLogin = null, retry 
     retries:0, pending:false, isCurrent:confirmedLogin
   };
   if (!retry) scopeAttempt = a;
-  const eligible = !!retryLocation(a);
+  const eligible = !!retryLocation(a, !retry);
+  if (!retry && eligible && a.runtime === null) a.waitingForOpen = true;
   const missed = () => {
-    if (eligible && a.retries < 3 && retryLocation(a)) a.pending = true;
+    if (eligible && a.retries < 3 && retryLocation(a, !retry)) a.pending = true;
     return null;
   };
   let received = false;
@@ -952,7 +954,16 @@ function openLocalCoreRuntime(config) {
     try {
       const pw = getPosWindowRef();
       const origin = pw && new URL(pw.webContents.getURL()).origin;
-      if (!trustedPosScope && pw && origin && /^https?:$/.test(new URL(origin).protocol)) refreshTrustedPosScope(pw.webContents.session, origin);
+      // A confirmed login can precede the first registered heartbeat. Do not
+      // replace its bounded retry or race its pending response with a second
+      // unconfirmed fetch. Only the first matching writable journal may bind it.
+      const cold = scopeAttempt;
+      if (!trustedPosScope && cold?.waitingForOpen && cold.runtime === null) {
+        cold.runtime = runtime;
+        if (!retryLocation(cold)) scopeAttempt = null;
+      } else if (!trustedPosScope && pw && origin && /^https?:$/.test(new URL(origin).protocol)) {
+        refreshTrustedPosScope(pw.webContents.session, origin);
+      }
     } catch (e) {}
     try {
       const retained = Number(store.get('localCoreBackupMaxRetained'));

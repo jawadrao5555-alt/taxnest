@@ -71,7 +71,11 @@
 @endif
 
                                     <p class="text-xs text-gray-500 dark:text-gray-400 mt-0.5">
-                                        <a href="{{ $v->video_url }}" target="_blank" class="hover:underline">{{ $v->slug }}</a>
+                                        @if($v->fileAvailable())
+                                            <a href="{{ $v->video_url }}" target="_blank" class="hover:underline">{{ $v->slug }}</a>
+                                        @else
+                                            <span>{{ $v->slug }} · Video unavailable</span>
+                                        @endif
                                         @if($v->duration_seconds) · {{ gmdate($v->duration_seconds >= 3600 ? 'G:i:s' : 'i:s', $v->duration_seconds) }} min @endif
                                     </p>
                                 </div>

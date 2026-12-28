@@ -76,6 +76,19 @@
     @if ($allows('attendance.approve') && $employees?->isNotEmpty())
         <section aria-labelledby="shift-title">
             <h2 id="shift-title">Assign a shift</h2>
+            @if ($employees->where('status', 'active')->isEmpty())
+                <p>No active employees on this directory page.</p>
+                @if ($employees->hasPages())
+                    <p>
+                        @if ($employees->previousPageUrl())
+                            <a href="{{ $employees->previousPageUrl() }}#shift-title">Previous employee page</a>
+                        @endif
+                        @if ($employees->nextPageUrl())
+                            <a href="{{ $employees->nextPageUrl() }}#shift-title">Next employee page</a>
+                        @endif
+                    </p>
+                @endif
+            @else
             <form method="POST" action="{{ route('hr.shifts.store', compact('organization')) }}">
                 @csrf
                 <div class="fields">
@@ -94,6 +107,7 @@
                 <p><small>End times earlier than the start time fall on the next day.</small></p>
                 <button type="submit">Save shift</button>
             </form>
+            @endif
         </section>
     @endif
 

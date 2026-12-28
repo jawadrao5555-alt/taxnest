@@ -124,3 +124,79 @@ test('positive heartbeat alone with no initial login cannot create authority',as
  const d=desk();d.url=d.sale;d.response=d.good;d.beat();await tick();
  assert.equal(d.calls.length,0);assert.equal(await d.ready(),false);
 });
+
+function coldDesk(){
+ const d=desk(), c=d.c;
+ Object.assign(c,{coreRuntime:null,secondaryCashier:null,path:require('node:path'),Buffer,
+  app:{getPath:()=>'/fictional'},SafeStorageKeyProvider:class{},safeStorage:{},
+  loadOrCreateCoreKey:()=>({key:Buffer.alloc(32,7),keyId:'fixture'}),
+  recoverInterruptedRestore:()=>{},EventStore:class{constructor(){return d.runtime.store}},
+  CloudSyncClient:class{},fs:{existsSync:()=>false},scheduleLocalKotDrain:()=>{},LOCAL_KOT_DRAIN_MS:1000,
+  createBackup:()=>({backup_count:0,backup_bytes:0}),coreBackupTelemetry:{},coreStartupError:null,
+  stopCoreRuntime:clear=>{c.coreRuntime=null;if(clear)c.clearTrustedPosScope()}});
+ return d;
+}
+for(const landing of ['sale','dashboard'])for(const failure of [502,503,504,'offline']){
+ test('cold '+landing+' transient '+failure+' survives first registered open',async()=>{
+  const d=coldDesk();d.response=failure==='offline'?new Error('offline'):{status:failure};
+  await d.visit(d[landing]);assert.equal(d.calls.length,1);
+  assert.equal(d.beat().enabled,true);await tick();
+  assert.equal(await d.ready(),false);
+  if(landing==='dashboard'){assert.equal(d.calls.length,1);await d.visit(d.sale)}
+  d.response=d.good;d.beat();d.beat();await tick();
+  assert.equal(await d.ready(),true);
+  assert.equal(d.calls.length,landing==='dashboard'?2:3);
+  assert.equal(d.calls.at(-1).options.redirect,'manual');
+  assert.equal(d.calls.at(-1).options.cache,'no-store');
+  assert.equal(await d.ready({branch_id:'999'}),false);
+  d.lease.expires_at=new Date(0).toISOString();
+  assert.equal(await d.ready(),false);d.beat();await tick();
+  assert.equal(d.calls.length,landing==='dashboard'?2:3);
+ });
+}
+test('cold overlapping registered open does not duplicate in-flight scope',async()=>{
+ const d=coldDesk();let finish;d.response=new Promise(r=>{finish=r});
+ await d.visit(d.sale);d.beat();await tick();assert.equal(d.calls.length,1);
+ finish({status:503});await tick();d.response=d.good;d.beat();await tick();
+ assert.equal(d.calls.length,2);assert.equal(await d.ready(),true);
+});
+for(const [name,change] of Object.entries({
+ kill:d=>d.gate.local_core.kill_switch=true,unregistered:d=>d.gate.local_core.device_registered=false,
+ full:d=>d.runtime.store.storageFull=true,foreign:d=>d.url='https://else.invalid/pos/invoice/create',
+ changedKey:d=>d.store.set('config',{...d.cfg,apiKey:'changed'}),differentSession:d=>d.contents.session={},
+ changedDevice:d=>d.c.getDeviceUid=()=>'other',off:d=>d.offline=false,quit:d=>d.c.isQuitting=true
+}))test('cold binding refused '+name,async()=>{
+ const d=coldDesk();await d.visit(d.sale);change(d);d.response=d.good;
+ d.beat();await tick();d.beat();await tick();
+ assert.equal(d.calls.length,1);
+ if(name==='off')assert.equal(d.c.primaryAdmission({sender:d.contents},{}).selected,false);
+ else assert.equal(await d.ready(),false);
+});
+for(const status of [401,403,419,422,429,500])test('cold retry stops at '+status,async()=>{
+ const d=coldDesk();await d.visit(d.sale);d.response={status};d.beat();await tick();
+ d.response=d.good;d.beat();await tick();assert.equal(d.calls.length,2);assert.equal(await d.ready(),false);
+});
+test('cold repeated failure preserves bound of three retries',async()=>{
+ const d=coldDesk();await d.visit(d.sale);for(let i=0;i<8;i++){d.beat();await tick()}
+ assert.equal(d.calls.length,4);assert.equal(await d.ready(),false);
+});
+
+test('cold registration does not replace a pending successful scope or race a late logout',async()=>{
+ for(const logout of [false,true]){
+  const d=coldDesk();let finish;d.response=new Promise(r=>{finish=r});
+  await d.visit(d.sale);d.beat();await tick();assert.equal(d.calls.length,1);
+  if(logout)d.c.clearTrustedPosScope();finish(d.good);await tick();
+  assert.equal(!!d.c.trustedPosScope,!logout);
+ }
+});
+
+test('cold opening on another POS route retains normal startup and does not arm retries',async()=>{
+ const d=coldDesk();await d.visit(d.dashboard+'/nested');d.beat();await tick();
+ assert.equal(d.calls.length,2);d.response=d.good;await d.visit(d.sale);d.beat();await tick();
+ assert.equal(d.calls.length,2);assert.equal(await d.ready(),false);
+});
+test('cold attempt cannot survive logout while waiting on the dashboard',async()=>{
+ const d=coldDesk();await d.visit(d.dashboard);d.beat();await tick();d.c.clearTrustedPosScope();
+ d.response=d.good;await d.visit(d.sale);d.beat();await tick();
+ assert.equal(d.calls.length,1);assert.equal(await d.ready(),false);
+});

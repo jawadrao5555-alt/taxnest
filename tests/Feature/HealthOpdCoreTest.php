@@ -449,6 +449,19 @@ class HealthOpdCoreTest extends TestCase
         return [$form->getAttribute('action'), $option->getAttribute('value'), $today->getAttribute('href')];
     }
 
+    private function useOpdReportDate(HealthVisit|HealthAppointment $row, string $day): void
+    {
+        // SQLite retains the Eloquent midnight suffix on DATE columns. Match the
+        // date-only storage of the deployed schema without widening report bounds.
+        $column = $row instanceof HealthVisit ? 'visit_date' : 'appointment_date';
+        $query = $row->getConnection()->table($row->getTable())
+            ->where('company_id', $row->company_id)->where('id', $row->getKey());
+        if ($row->getConnection()->getDriverName() === 'sqlite') {
+            $query->update([$column => $day]);
+        }
+        $this->assertSame($day, $query->value($column));
+    }
+
     public function test_opd_report_keeps_an_unavailable_doctor_filter_until_explicitly_cleared(): void
     {
         \App\Services\HealthModuleService::forget((int) $this->company->id);
@@ -480,13 +493,14 @@ class HealthOpdCoreTest extends TestCase
             'status' => HealthVisit::STATUS_IN_CONSULTATION, 'fee_amount' => 0,
             'concession_amount' => 0, 'net_fee' => 0, 'fee_status' => 'pending',
         ]);
-        HealthAppointment::create([
+        $foreignMiss = HealthAppointment::create([
             'company_id' => $foreign->id, 'health_patient_id' => $otherPatient->id,
             'health_doctor_id' => $outside->id, 'kind' => HealthAppointment::KIND_SCHEDULED,
             'appointment_date' => '2026-01-02', 'appointment_time' => '10:00:00',
             'token_no' => 2, 'status' => HealthAppointment::STATUS_NO_SHOW,
             'no_show_at' => '2026-01-02 11:00:00',
         ]);
+        $this->useOpdReportDate($foreignMiss, '2026-01-02');
         $archived = HealthDoctor::create([
             'company_id' => $this->company->id, 'name' => 'ArchivedWithoutHistoryMarker', 'is_active' => false,
         ]);
@@ -521,7 +535,9 @@ class HealthOpdCoreTest extends TestCase
         \App\Services\HealthScopeService::forget((int) $this->doctorUser->id);
         $today = now()->toDateString();
         $past = now()->subDay()->toDateString();
-        [$patient] = $this->seedVisit();
+        [$patient, $visit] = $this->seedVisit();
+        $this->useOpdReportDate($visit, $today);
+        $this->useOpdReportDate($visit->appointment, $today);
         $peer = HealthDoctor::create([
             'company_id' => $this->company->id, 'name' => 'PeerDoctorMarker', 'is_active' => true,
         ]);
@@ -572,6 +588,7 @@ class HealthOpdCoreTest extends TestCase
             }
             $resetPage = $this->get($reset);
             $this->opdFilterForm($resetPage, null, __('health.all'));
+            $this->assertSame([$id], $resetPage->viewData('workload')->pluck('health_doctor_id')->map(fn ($v) => (int) $v)->all());
             $resetPage->assertViewHas('from', $today)->assertViewHas('to', $today)
                 ->assertViewHas('noShows', fn ($rows) => $rows->isEmpty())->assertDontSee($label);
         }

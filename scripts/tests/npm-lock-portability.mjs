@@ -105,7 +105,7 @@ const LOCKS = [
     packages: 284,
     resolved: 283,
     // 1.13.67 also includes the reviewed Axios graph above.
-    graph: '05234b2982ae202f7bd4b7e5701335f25225b015dcb217378f911c7bcba81112',
+    graph: 'ba133b4ee0ad03521ddeb40fa368d98bbb4a26c6277f0f610a8effddbd2610b7',
   },
   {
     lock: 'tools/video-pipeline/package-lock.json',

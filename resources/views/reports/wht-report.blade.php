@@ -55,7 +55,10 @@
                         </button>
                         <div class="flex items-center flex-wrap gap-2">
                             @php
-                                $baseParams = array_merge(request()->query(), ['status' => $status]);
+                                $baseParams = [
+                                    'from_date' => $fromDate, 'to_date' => $toDate, 'period' => $period,
+                                    'status' => $status, 'party' => $partyFilter,
+                                ];
                             @endphp
                             <div x-data="{ open: false }" class="relative">
                                 <button @click="open = !open" type="button" class="inline-flex items-center px-4 py-2 bg-gray-600 text-white rounded-lg text-xs font-semibold hover:bg-gray-700 transition">

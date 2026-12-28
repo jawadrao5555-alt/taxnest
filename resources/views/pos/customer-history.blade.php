@@ -168,6 +168,7 @@
 
     <script>
     function historyBills() {
+        let requestVersion = 0;
         return {
             open: false,
             loading: false,
@@ -175,8 +176,13 @@
             bill: { invoice: '', date: '', payment: '', items: [], subtotal: 0, discount: 0, tax: 0, total: 0, url: '' },
             fmt(n) { return Number(n || 0).toLocaleString(undefined, { minimumFractionDigits: 0, maximumFractionDigits: 2 }); },
             fmtQty(n) { var v = Number(n || 0); return v % 1 === 0 ? String(v) : String(v); },
-            close() { this.open = false; },
+            close() {
+                requestVersion++;
+                this.open = false;
+                this.loading = false;
+            },
             async openBill(id) {
+                const version = ++requestVersion;
                 this.open = true;
                 this.loading = true;
                 this.error = '';
@@ -187,11 +193,14 @@
                         headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' },
                         credentials: 'same-origin',
                     });
+                    if (version !== requestVersion) return;
                     if (!r.ok) { this.error = @json(__('pos.failed_word')); this.loading = false; return; }
                     const data = await r.json();
+                    if (version !== requestVersion) return;
                     if (!data || !data.success) { this.error = @json(__('pos.failed_word')); this.loading = false; return; }
                     this.bill = data;
                 } catch (e) {
+                    if (version !== requestVersion) return;
                     this.error = @json(__('pos.network_error'));
                 }
                 this.loading = false;

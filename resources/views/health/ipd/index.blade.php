@@ -271,11 +271,10 @@
                 <form method="GET" class="flex flex-wrap gap-2">
                     <input type="text" name="q" value="{{ request('q') }}" placeholder="{{ __('health.search') }}"
                            class="rounded-xl border-gray-300 dark:border-gray-600 dark:bg-gray-900 text-sm">
-                    <select name="status" onchange="this.form.submit()" class="rounded-xl border-gray-300 dark:border-gray-600 dark:bg-gray-900 text-sm">
+                    <select name="status" aria-label="{{ __('health.status') }}" onchange="this.form.submit()" class="rounded-xl border-gray-300 dark:border-gray-600 dark:bg-gray-900 text-sm">
                         <option value="open" @selected($status === 'open')>{{ __('health.adm_filter_open') }}</option>
-                        <option value="requested" @selected($status === 'requested')>{{ __('health.adm_status_requested') }}</option>
                         @foreach(HealthAdmission::STATUSES as $s)
-                            <option value="{{ $s }}" @selected($status === $s)>{{ __('health.adm_status_' . $s) }}</option>
+                            <option value="{{ $s }}" @selected($status === $s)>{{ __($s === HealthAdmission::STATUS_ADMITTED ? 'health.rep_admitted' : 'health.adm_status_' . $s) }}</option>
                         @endforeach
                         <option value="all" @selected($status === 'all')>{{ __('health.all') }}</option>
                     </select>

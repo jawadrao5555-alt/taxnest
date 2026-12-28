@@ -80,7 +80,18 @@
             </h3>
             <p class="text-xs text-gray-500 dark:text-gray-400 mb-4">{{ __('pos.business_logo_hint') }}</p>
 
-            <div x-data="{ showRemove: {{ $company->logo_path ? 'true' : 'false' }}, previewUrl: '{{ $company->logo_path ? asset('storage/' . $company->logo_path) : '' }}' }" class="flex items-start gap-6">
+            <div data-saved-logo="{{ $company->logo_path ? asset('storage/' . $company->logo_path) : '' }}"
+                 x-data="{
+                     savedUrl: $el.dataset.savedLogo, objectUrl: '',
+                     get previewUrl() { return this.objectUrl || this.savedUrl; },
+                     get showRemove() { return !!this.savedUrl && !this.objectUrl; },
+                     chooseLogo(file) {
+                         const previous = this.objectUrl;
+                         this.objectUrl = file ? URL.createObjectURL(file) : '';
+                         if (previous) URL.revokeObjectURL(previous);
+                     },
+                     destroy() { if (this.objectUrl) URL.revokeObjectURL(this.objectUrl); }
+                 }" class="flex items-start gap-6">
                 <div class="flex-shrink-0">
                     <template x-if="previewUrl">
                         <img :src="previewUrl" alt="{{ __('pos.business_logo') }}" class="w-24 h-24 rounded-xl object-contain border-2 border-gray-200 dark:border-gray-700 bg-white p-1">
@@ -94,7 +105,7 @@
                 <div class="flex-1 space-y-2">
                     <input type="file" name="logo" accept="image/jpeg,image/jpg,image/png,image/webp"
                         class="block w-full text-sm text-gray-500 file:mr-4 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-semibold file:bg-purple-50 file:text-purple-700 hover:file:bg-purple-100 dark:file:bg-purple-900/30 dark:file:text-purple-300"
-                        @change="const file = $event.target.files[0]; if(file) { previewUrl = URL.createObjectURL(file); showRemove = false; }">
+                        @change="chooseLogo($event.target.files[0])">
                     <template x-if="showRemove">
                         <label class="inline-flex items-center gap-2 text-sm text-red-600 cursor-pointer hover:text-red-700">
                             <input type="checkbox" name="remove_logo" value="1" class="rounded border-gray-300 text-red-600 focus:ring-red-500">
@@ -264,14 +275,29 @@
                 @if($ppQr)
                 <img src="{{ $ppQr }}" alt="{{ __('pos.public_profile_qr_alt') }}" class="w-28 h-28 rounded-lg bg-white p-1.5 border border-gray-200">
                 @endif
-                <div class="min-w-0 flex-1 text-center sm:text-left" x-data="{ copied: false }">
+                <div class="min-w-0 flex-1 text-center sm:text-left" x-data="{
+                    copied: false, copyFailed: false, copyAttempt: 0,
+                    async copyLink(url) {
+                        const attempt = ++this.copyAttempt;
+                        this.copied = this.copyFailed = false;
+                        try {
+                            await navigator.clipboard.writeText(url);
+                            if (attempt !== this.copyAttempt) return;
+                            this.copied = true;
+                            setTimeout(() => { if (attempt === this.copyAttempt) this.copied = false; }, 1500);
+                        } catch {
+                            if (attempt === this.copyAttempt) this.copyFailed = true;
+                        }
+                    }
+                }">
                     <p class="text-xs font-semibold text-gray-500 dark:text-gray-400 uppercase tracking-wide mb-1">{{ __('pos.your_public_link') }}</p>
                     <p class="text-sm font-mono text-teal-800 dark:text-teal-300 break-all">{{ $ppUrl }}</p>
                     <div class="mt-2 flex items-center justify-center sm:justify-start gap-2">
-                        <button type="button" @click="navigator.clipboard.writeText('{{ $ppUrl }}').then(() => { copied = true; setTimeout(() => copied = false, 1500); })"
+                        <button type="button" data-url="{{ $ppUrl }}" @click="copyLink($el.dataset.url)"
                             class="px-3 py-1.5 text-xs font-semibold rounded-lg border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 transition">
                             <span x-show="!copied">{{ __('pos.copy_link') }}</span><span x-show="copied" x-cloak class="text-emerald-600">{{ __('pos.copied_excl') }}</span>
                         </button>
+                        <span x-show="copyFailed" x-cloak role="alert" class="text-xs text-red-700 dark:text-red-400">{{ __('pos.copy_failed') }}</span>
                         <a href="{{ $ppUrl }}" target="_blank" rel="noopener" class="px-3 py-1.5 text-xs font-semibold rounded-lg border border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 transition">{{ __('pos.open_page') }}</a>
                     </div>
                 </div>

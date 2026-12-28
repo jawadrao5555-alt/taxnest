@@ -72,7 +72,7 @@ class WhtReportController extends Controller
             ->where('wht_rate', '>', 0)
             ->whereBetween('invoice_date', [$fromDate, $toDate]);
 
-        if ($partyFilter) {
+        if (filled($partyFilter)) {
             $query->where(function ($q) use ($partyFilter, $like) {
                 $q->where('buyer_name', $like, "%{$partyFilter}%")
                   ->orWhere('buyer_cnic', $like, "%{$partyFilter}%")
@@ -132,8 +132,8 @@ class WhtReportController extends Controller
     public function index(Request $request)
     {
         $companyId = app('currentCompanyId');
-        $fromDate = $request->get('from_date', Carbon::now()->startOfMonth()->toDateString());
-        $toDate = $request->get('to_date', Carbon::now()->toDateString());
+        $fromDate = $request->get('from_date') ?? Carbon::now()->startOfMonth()->toDateString();
+        $toDate = $request->get('to_date') ?? Carbon::now()->toDateString();
         $partyFilter = $request->get('party');
         $period = $request->get('period', 'daily');
         $status = $request->get('status', 'production');
@@ -149,8 +149,8 @@ class WhtReportController extends Controller
     {
         $companyId = app('currentCompanyId');
         $company = Company::find($companyId);
-        $fromDate = $request->get('from_date', Carbon::now()->startOfMonth()->toDateString());
-        $toDate = $request->get('to_date', Carbon::now()->toDateString());
+        $fromDate = $request->get('from_date') ?? Carbon::now()->startOfMonth()->toDateString();
+        $toDate = $request->get('to_date') ?? Carbon::now()->toDateString();
         $partyFilter = $request->get('party');
         $period = $request->get('period', 'daily');
         $viewType = $request->get('view', 'whole');
@@ -194,7 +194,7 @@ class WhtReportController extends Controller
     public function taxSummary(Request $request)
     {
         $companyId = app('currentCompanyId');
-        $year = $request->get('year', Carbon::now()->year);
+        $year = $request->get('year') ?? Carbon::now()->year;
         $partyFilter = $request->get('party');
         $status = $request->get('status', 'production');
         $like = $this->dbLike();
@@ -205,7 +205,7 @@ class WhtReportController extends Controller
         $query = $this->reportInvoiceScope($companyId, $status)
             ->whereRaw("{$yearExpr} = ?", [$year]);
 
-        if ($partyFilter) {
+        if (filled($partyFilter)) {
             $query->where(function ($q) use ($partyFilter, $like) {
                 $q->where('buyer_name', $like, "%{$partyFilter}%")
                   ->orWhere('buyer_ntn', $like, "%{$partyFilter}%");
@@ -253,7 +253,7 @@ class WhtReportController extends Controller
     {
         $companyId = app('currentCompanyId');
         $company = Company::find($companyId);
-        $year = $request->get('year', Carbon::now()->year);
+        $year = $request->get('year') ?? Carbon::now()->year;
         $partyFilter = $request->get('party');
         $viewType = $request->get('view', 'whole');
         $status = $request->get('status', 'production');
@@ -268,7 +268,7 @@ class WhtReportController extends Controller
         if ($viewType === 'partywise') {
             $scope = $this->reportInvoiceScope($companyId, $status)
                 ->whereRaw("{$yearExpr} = ?", [$year])
-                ->when($partyFilter, function ($q) use ($partyFilter, $like) {
+                ->when(filled($partyFilter), function ($q) use ($partyFilter, $like) {
                     $q->where(function ($qq) use ($partyFilter, $like) {
                         $qq->where('buyer_name', $like, "%{$partyFilter}%")
                             ->orWhere('buyer_ntn', $like, "%{$partyFilter}%");
@@ -317,7 +317,7 @@ class WhtReportController extends Controller
         $query = $this->reportInvoiceScope($companyId, $status)
             ->whereRaw("{$yearExpr} = ?", [$year]);
 
-        if ($partyFilter) {
+        if (filled($partyFilter)) {
             $query->where(function ($q) use ($partyFilter, $like) {
                 $q->where('buyer_name', $like, "%{$partyFilter}%")
                   ->orWhere('buyer_ntn', $like, "%{$partyFilter}%");
@@ -357,7 +357,13 @@ class WhtReportController extends Controller
     {
         $actor = $request->user();
         abort_unless($actor && $actor->is_active && (int) $actor->company_id === (int) app('currentCompanyId'), 403);
-        $key = hash('sha256', json_encode([$actor->id, $actor->company_id, $actor->role, $route], JSON_THROW_ON_ERROR));
+        $identity = [$actor->id, $actor->company_id, $actor->role, $route];
+        // Only literal "0" changed from unfiltered to filtered. Do not mix definitions.
+        $literalZero = ($filters['party'] ?? null) === '0';
+        $originalKey = hash('sha256', json_encode($identity, JSON_THROW_ON_ERROR));
+        $key = $literalZero
+            ? hash('sha256', json_encode([...$identity, 'party-zero-v2'], JSON_THROW_ON_ERROR))
+            : $originalKey;
         $continued = $request->hasAny(['cursor', 'ceiling', 'expected', 'sent', 'page_number', 'print_scope']);
         if ($continued) {
             abort_unless(\Illuminate\Support\Facades\URL::hasValidSignature($request), 403);
@@ -366,6 +372,9 @@ class WhtReportController extends Controller
                 'expected' => ['required', 'integer', 'min:1'], 'sent' => ['required', 'integer', 'min:1'],
                 'page_number' => ['required', 'integer', 'min:2'], 'print_scope' => ['required', 'string', 'size:64'],
             ]);
+            if ($literalZero && hash_equals($originalKey, $state['print_scope'])) {
+                abort(409, 'The printed group set changed. Start again from part one.');
+            }
             abort_unless(hash_equals($key, $state['print_scope']), 403);
             $ceiling = (int) $state['ceiling'];
             $cursor = (int) $state['cursor'];
@@ -488,7 +497,7 @@ class WhtReportController extends Controller
         $monthLabelExpr = $this->dbDateFormat('invoice_date', 'YYYY-MM');
 
         $query = $this->reportInvoiceScope($companyId, $status, $reportCompanyId !== null)->whereRaw("{$yearExpr} = ?", [$year]);
-        if ($partyFilter) {
+        if (filled($partyFilter)) {
             $like = $this->dbLike();
             $query->where(fn ($q) => $q->where('buyer_name', $like, "%{$partyFilter}%")
                 ->orWhere('buyer_ntn', $like, "%{$partyFilter}%"));

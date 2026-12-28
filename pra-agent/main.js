@@ -570,7 +570,43 @@ let trustedScopeGeneration = 0;
 let lastPositiveCoreHeartbeat = null;
 const counterResume = require('./src/local-core/counter-resume');
 let resumedPage = null;
+// Retain only an in-memory retry intent from an already configured primary.
+let scopeAttempt = null;
+function retryLocation(a) {
+  try {
+    const cfg = store.get('config') || {};
+    if (scopeAttempt !== a || trustedPosScope || isQuitting || updateInProgress ||
+        a.generation !== trustedScopeGeneration || !a.isCurrent || !a.isCurrent() ||
+        primarySession(a.ses,a.origin)?.win !== a.win || a.win.isDestroyed() ||
+        a.win.webContents !== a.contents || !a.runtime || a.runtime !== coreRuntime ||
+        a.runtime.store.readOnly || a.runtime.store.storageFull ||
+        !a.company || !a.device || !a.apiKey || cfg.companyId !== a.company ||
+        cfg.apiKey !== a.apiKey || cfg.serverUrl !== a.server ||
+        a.runtime.companyId !== String(a.company) || getDeviceUid() !== a.device ||
+        a.runtime.deviceUid !== a.device) return null;
+    const url = new URL(a.contents.getURL());
+    if (url.protocol !== 'https:' || url.origin !== a.origin) return null;
+    if (/^\/pos\/invoice\/create\/?$/.test(url.pathname)) return 'sale';
+    if (/^\/pos\/dashboard\/?$/.test(url.pathname)) return 'dashboard';
+  } catch (_) {}
+  return null;
+}
+function retryMissedScope(config) {
+  const a = scopeAttempt;
+  if (!a?.pending) return;
+  const page = retryLocation(a);
+  if (!page || config.apiKey !== a.apiKey || config.serverUrl !== a.server ||
+      String(config.companyId) !== String(a.company) || config.deviceUid !== a.device) {
+    scopeAttempt = null;
+    return;
+  }
+  if (page !== 'sale') return;
+  a.pending = false;
+  a.retries++;
+  void refreshTrustedPosScope(a.ses, a.origin, null, a);
+}
 function clearTrustedPosScope() {
+  scopeAttempt = null;
   trustedScopeGeneration++;
   trustedPosScope = null;
   resumedPage = null;
@@ -633,19 +669,35 @@ offlineSnapshot.setCounterHooks({
     }
   },
 });
-async function refreshTrustedPosScope(ses, origin) {
+async function refreshTrustedPosScope(ses, origin, confirmedLogin = null, retry = null) {
   const pw = getPosWindowRef();
   if (!pw || !ses || !origin) return null;
   const generation = trustedScopeGeneration;
   const contents = pw.webContents;
   const configAtStart = store.get('config') || {};
+  const a = retry || {
+    generation, win:pw, contents, ses, origin, runtime:coreRuntime, device:getDeviceUid(),
+    company:configAtStart.companyId, apiKey:configAtStart.apiKey, server:configAtStart.serverUrl,
+    retries:0, pending:false, isCurrent:confirmedLogin
+  };
+  if (!retry) scopeAttempt = a;
+  const eligible = !!retryLocation(a);
+  const missed = () => {
+    if (eligible && a.retries < 3 && retryLocation(a)) a.pending = true;
+    return null;
+  };
+  let received = false;
   try {
-    const response = await ses.fetch(origin + '/pos/desktop/local-core-scope', { headers: {
+    const response = await ses.fetch(origin + '/pos/desktop/local-core-scope', {
+      ...(retry ? {redirect:'manual', cache:'no-store', credentials:'include', signal:AbortSignal.timeout(15000)} : {}),
+      headers: {
       Accept: 'application/json',
       'X-NestPOS-Device-Uid': getDeviceUid(),
       'X-NestPOS-Counter-Resume': '1',
       'X-NestPOS-Head-Office': '1',
     } });
+    received = true;
+    if (!response.redirected && [502,503,504].includes(response.status)) return missed();
     if (generation === trustedScopeGeneration && ([401,403,419].includes(response.status) ||
         (response.status === 422 && trustedPosScope?.lease?.head_office === true))) {
       clearTrustedPosScope();
@@ -653,12 +705,14 @@ async function refreshTrustedPosScope(ses, origin) {
     }
     const data = response.ok ? await response.json() : null;
     const config = store.get('config') || {};
-    if (generation !== trustedScopeGeneration || !getPosWindowRef() ||
+    if (scopeAttempt !== a || (retry && (response.redirected || retryLocation(a) !== 'sale')) ||
+        generation !== trustedScopeGeneration || !getPosWindowRef() ||
         getPosWindowRef().webContents !== contents || config.companyId !== configAtStart.companyId ||
         !data || !data.success || String(data.company_id) !== String(config.companyId || '') ||
         (!/^[1-9]\d*$/.test(String(data.branch_id)) && !(data.branch_id === '0' && data.lease?.head_office === true)) || !/^[1-9]\d*$/.test(String(data.user_id))) return null;
     const lease = data.lease;
     if (!lease || !lease.lease_id || !lease.token || !lease.chain || !lease.chain.signing_secret) return null;
+    if (retry && !(Date.parse(lease.expires_at) > Date.now())) return null;
     const leaseScope = lease.scope || {};
     if (String(leaseScope.company_id || '') !== String(data.company_id) ||
         String(leaseScope.branch_id || '') !== String(data.branch_id) ||
@@ -676,8 +730,13 @@ async function refreshTrustedPosScope(ses, origin) {
       coreRuntime.domain = null;
       coreRuntime.snapshotClient = null;
     }
+    if (retry) scheduleCoreSync(0);
     return trustedPosScope;
-  } catch (e) { return null; }
+  } catch (e) {
+    return received ? null : missed();
+  } finally {
+    if (scopeAttempt === a && !a.pending) scopeAttempt = null;
+  }
 }
 
 // ── Offline KOT drain ───────────────────────────────────────────────────
@@ -936,6 +995,7 @@ function applyCoreHeartbeat(config, heartbeat) {
   }
   lastPositiveCoreHeartbeat = Object.assign({}, heartbeat, { positive: true, at_ms: Date.now() });
   const result = openLocalCoreRuntime(config);
+  if (result?.enabled === true) retryMissedScope(config);
   const lan = getLanSettings();
   if (lan.enabled && lan.coreTlsEnabled && coreRuntime) {
     try { coreLanInstance().start().catch((e) => console.log('[local-core-lan] start refused:', e && e.message)); } catch (e) {}
@@ -1166,8 +1226,13 @@ function openPos(slotNumber = 1) {
         buildTrayMenu();
       },
       onLoggedIn: async (ses, origin, isCurrent) => {
-        const configured = await autoConfigureAgent(ses, origin, 'pos', isCurrent);
-        if (isCurrent()) await refreshTrustedPosScope(ses, origin);
+        // Cancellation also completes the dialog, but never arms recovery.
+        let matched = null;
+        const configured = await autoConfigureAgent(ses, origin, 'pos', isCurrent,
+          before => { matched = before; });
+        const current = store.get('config') || {};
+        const same = configured && matched && ['companyId','apiKey','serverUrl'].every(k => current[k] === matched[k]);
+        if (isCurrent()) await refreshTrustedPosScope(ses, origin, same ? isCurrent : null);
         return configured;
       },
       // Keep-alive (v1.5.2): POS window hides on close and must only REALLY

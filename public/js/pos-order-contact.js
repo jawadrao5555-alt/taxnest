@@ -77,7 +77,10 @@
             pending = controller;
             const timeout = setTimeout(() => controller.abort(), 12000);
             try {
-                const res = await fetch(api + path, {
+                const replaceDefault = path === 'default-address';
+                const url = replaceDefault ? '/pos/customers/' + original.id + '/addresses/0' : api + path;
+                const res = await fetch(url, {
+                    ...(replaceDefault ? {redirect:'error'} : {}),
                     method, cache: 'no-store', signal: controller.signal,
                     headers: { 'Content-Type': 'application/json', Accept: 'application/json',
                         'X-CSRF-TOKEN': dialog.dataset.csrf },
@@ -139,7 +142,11 @@
             if (ui.guidedFlow) ui.flowStep = 'items';
             close();
             const message = mode === 'once' ? labels.onceDone : mode === 'use' ? labels.selected : labels.saved;
-            ui.showToast(message + ' · ' + row.phone, 'success');
+            const orderAddress = editing && delivery && addressTouched && chosenAddress &&
+                chosenAddress !== destination;
+            const addressOnly = orderAddress && row.phone === sourceNumber && row.name === initialName;
+            const feedback = addressOnly ? labels.address : orderAddress ? message + ' · ' + labels.address : message;
+            ui.showToast(feedback + ' · ' + row.phone, 'success');
         }
         function showChoices(data) {
             const matches = (data.matches || []).filter(row => row.id && phone.matches(row.phone, number()));
@@ -184,6 +191,76 @@
                 field('matches').append(card);
             }
         }
+        // The address book can change independently of this order. Never promote
+        // a destination during ordinary contact edits, selection or retry.
+        function canReplaceDefault() {
+            return api.startsWith('/pos/') && delivery && current() && ui.hasDeliveryPortion() &&
+                !savedSnapshot && !ui.editingBillId && !ui.incomingOrderId && !ui.recalledOrderId && !ui.activeDraftId &&
+                Number.isSafeInteger(original.id) && original.id > 0 && original.id === previous.id &&
+                original.phone === previous.phone && original.name === previous.name &&
+                start.address === original.address && !!original.address?.trim() && !!initialName &&
+                number() === sourceNumber && phone.validContact(sourceNumber) && name.value.trim() === initialName;
+        }
+        function offerDefault() {
+            if (!canReplaceDefault()) return;
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.dataset.action = 'default-address';
+            button.textContent = labels.updateDefault || 'Update default address';
+            button.onclick = async () => {
+                if (saving || !canReplaceDefault()) return;
+                const text = address.value.trim();
+                if (!text || text === original.address.trim() || text.length > 500) {
+                    notify(labels.enterDefault || 'Enter a different address (up to 500 characters).');
+                    return;
+                }
+                const version = revision;
+                const valid = () => version === revision && canReplaceDefault() && address.value.trim() === text;
+                const denied = labels.defaultDenied || 'Updating the default requires customer management access.';
+                busy(true);
+                try {
+                    notify(labels.checking);
+                    const check = await request('resolve', {phone:sourceNumber, check_default_address:true});
+                    if (!valid()) { notify(labels.changed); return; }
+                    if (check.status === 403 || check.data?.can_update_default_address === false) { notify(denied); return; }
+                    if (!check.ok || check.data?.can_update_default_address !== true) { notify(labels.failed); return; }
+                    const row = check.data.matches?.[0];
+                    if (check.data.status !== 'matched' || check.data.matches?.length !== 1 ||
+                        row?.id !== original.id || row.phone !== original.phone || row.name !== original.name ||
+                        row.address !== original.address) { notify(labels.changed); return; }
+                    if (!root.confirm([button.textContent + '?', summary(row), '→ ' + text].join('\n'))) {
+                        notify(labels.same); return;
+                    }
+                    if (!valid()) { notify(labels.changed); return; }
+                    notify(labels.saving);
+                    const {ok, data, status} = await request('default-address', {
+                        address:text, expected_address:original.address, expected_label:null,
+                        checkout_identity:{id:original.id, name:initialName, phone:sourceNumber}
+                    }, 'PATCH');
+                    if (!valid()) { notify(labels.changed); return; }
+                    if (status === 403) { notify(denied); return; }
+                    if (!ok || data?.success !== true || data.customer_id !== original.id ||
+                        data.address?.id !== 0 || data.address.address !== text) {
+                        notify(status === 409 ? labels.changed : status === 422 ? data?.message || labels.failed : labels.failed);
+                        return;
+                    }
+                    // Only the address changed. Keep the current identity, lines and payment context.
+                    for (const rows of [ui.allCustomers, ui.customerPhoneResults, ui.pickerServerResults]) {
+                        if (Array.isArray(rows)) for (const item of rows) {
+                            if (item.id === row.id && item.phone === row.phone && item.name === row.name &&
+                                item.address === original.address) item.address = text;
+                        }
+                    }
+                    start.address = text;
+                    ui.selectedDeliveryAddress = text;
+                    close();
+                    ui.loadCustomerAddresses(text);
+                    ui.showToast(labels.defaultSaved || 'Default address updated', 'success');
+                } catch (_) { if (dialog.open) notify(labels.failed); }
+                finally { busy(false); }
+            };
+            field('matches').append(button);
+        }
         function check() {
             invalidate();
             if (!current()) { notify(labels.changed); return; }
@@ -195,6 +272,7 @@
             if (original.id && same()) {
                 action('update').hidden = savedSnapshot;
                 notify(savedSnapshot ? labels.snapshot : labels.same);
+                offerDefault();
                 return;
             }
             if (!valid) { notify(labels.invalid); return; }
@@ -261,7 +339,10 @@
         tel.value = sourceNumber;
         name.value = initialName;
         delete name.dataset.edited;
-        name.oninput = () => { name.dataset.edited = '1'; };
+        name.oninput = () => {
+            name.dataset.edited = '1';
+            if (!fbr && delivery && original.id && same() && !saving) check();
+        };
         address.value = delivery ? destination : '';
         address.oninput = () => { addressTouched = true; };
         field('destination').hidden = !delivery;

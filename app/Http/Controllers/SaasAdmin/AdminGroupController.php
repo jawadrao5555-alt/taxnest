@@ -72,7 +72,14 @@ class AdminGroupController extends Controller
                 })
                 ->pluck('id');
 
+            $normalizedPhone = preg_match('/^[0-9+() .-]+$/D', $q)
+                ? CompanyGroupService::normalizeValue('phone', $q)
+                : null;
             $keyIds = CompanyIdentityKey::where('key_value', 'like', '%' . ($digits !== '' ? $digits : $q) . '%')
+                ->when($normalizedPhone !== null && $normalizedPhone !== $digits, function ($keys) use ($normalizedPhone) {
+                    $keys->orWhere(fn ($match) => $match->where('key_type', 'phone')
+                        ->where('key_value', $normalizedPhone));
+                })
                 ->pluck('company_id');
 
             $groupIds = CompanyGroupMember::whereIn('company_id', $companyIds->merge($keyIds)->unique())

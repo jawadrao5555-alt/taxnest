@@ -27,6 +27,7 @@ class AdminFranchiseController extends Controller
             ->join('companies as c', 'c.id', '=', 'a.company_id')
             ->join('franchises as f', 'f.id', '=', 'a.franchise_id')
             ->where('c.status', 'pending')
+            ->whereNull('c.deleted_at')
             ->select('c.id', 'c.name', 'f.name as franchise_name', 'a.approved_at')
             ->orderByDesc('a.approved_at')->limit(20)->get()
             : collect();

@@ -43,7 +43,7 @@
                         <tbody class="divide-y divide-gray-100 dark:divide-gray-700">
                             @forelse($suppliers as $sup)
                                 <tr class="{{ $loop->even ? 'bg-gray-50/50 dark:bg-gray-800/50' : '' }}">
-                                    <td class="px-4 py-3 font-medium text-gray-900 dark:text-gray-100">{{ $sup->name }}
+                                    <td class="px-4 py-3 font-medium text-gray-900 dark:text-gray-100">{{ $sup->name }} <span class="text-xs">#{{ $sup->id }}</span>
                                         @if(app()->environment(['local', 'testing']) && auth()->user()->role === 'company_admin' && !session()->has('impersonation') && !session()->has('consultant_console'))
                                             <a class="block text-emerald-700 underline" href="{{ route('distribution.purchase', ['supplier' => $sup->id, 'currency' => 'PKR']) }}">Distribution rehearsal</a>
                                         @endif
@@ -62,9 +62,9 @@
                                             <button onclick="openEditSupplier({{ $sup->id }}, {{ json_encode($sup) }})" class="text-blue-600 hover:text-blue-800 dark:text-blue-400" title="Edit">
                                                 <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z"/></svg>
                                             </button>
-                                            <form method="POST" action="{{ route('suppliers.destroy', $sup->id) }}" onsubmit="return confirm('Delete this supplier?')" class="inline">
+                                            <form method="POST" action="{{ route('suppliers.destroy', $sup->id) }}" data-supplier-name="{{ $sup->name }}" onsubmit="return confirm('Delete supplier #{{ $sup->id }}?\n' + this.dataset.supplierName)" class="inline">
                                                 @csrf @method('DELETE')
-                                                <button type="submit" class="text-red-600 hover:text-red-800 dark:text-red-400" title="Delete">
+                                                <button type="submit" class="text-red-600 hover:text-red-800 dark:text-red-400" title="Delete supplier #{{ $sup->id }}">
                                                     <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16"/></svg>
                                                 </button>
                                             </form>

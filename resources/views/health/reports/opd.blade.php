@@ -35,6 +35,9 @@
                 <label class="block text-xs font-bold uppercase tracking-wide text-gray-500 dark:text-gray-400 mb-1.5">{{ __('health.doctor') }}</label>
                 <select name="doctor_id" class="rounded-xl border-gray-300 dark:border-gray-600 dark:bg-gray-900 focus:border-teal-500 focus:ring-teal-500 text-sm">
                     <option value="">{{ __('health.all') }}</option>
+                    @if($doctorFilter !== null && !$doctors->contains('id', $doctorFilter))
+                        <option value="{{ $doctorFilter }}" selected>{{ __('health.reports_doctor_unavailable') }}</option>
+                    @endif
                     @foreach($doctors as $doctor)
                         <option value="{{ $doctor->id }}" @selected($doctorFilter === (int) $doctor->id)>{{ $doctor->name }}</option>
                     @endforeach

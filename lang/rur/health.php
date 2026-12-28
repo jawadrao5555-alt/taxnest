@@ -608,6 +608,7 @@ return [
     'route_other' => 'Deegar',
 
     // OPD reporting
+    'reports_doctor_unavailable' => 'Doctor dastiyab nahin hai',
     'reports_opd_title' => 'OPD reports',
     'reports_opd_subtitle' => 'Kaam ka bojh, consultations aur wasooli — sirf apni branch ki hadd mein.',
     'reports_opd_module_off' => 'OPD module band hai, is liye yeh aankray sirf us se pehle ka record dikhate hain.',

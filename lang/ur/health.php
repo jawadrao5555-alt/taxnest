@@ -611,6 +611,7 @@ return [
     'route_other' => 'دیگر',
 
     // OPD reporting
+    'reports_doctor_unavailable' => 'ڈاکٹر دستیاب نہیں ہے',
     'reports_opd_title' => 'او پی ڈی رپورٹس',
     'reports_opd_subtitle' => 'کام کا بوجھ، مشورے اور وصولی — صرف اپنی شاخ کی حد میں۔',
     'reports_opd_module_off' => 'او پی ڈی ماڈیول بند ہے، اِس لیے یہ اعداد صرف اُس سے پہلے کا ریکارڈ دکھاتے ہیں۔',

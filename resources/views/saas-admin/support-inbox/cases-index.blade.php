@@ -11,7 +11,7 @@
     <nav class="flex flex-wrap gap-2 mb-4" aria-label="Support case status">
         @foreach([['value' => null, 'label' => 'All'], ['value' => 'open', 'label' => 'Open'], ['value' => 'reopened', 'label' => 'Reopened'], ['value' => 'resolved', 'label' => 'Resolved']] as $filter)
             @php($value = $filter['value'])
-            <a href="{{ route('saas.admin.support-cases', array_filter(['status' => $value, 'company_id' => $companyIdentifier])) }}"
+            <a href="{{ route('saas.admin.support-cases', array_filter(['status' => $value, 'company_id' => $companyIdentifier], static fn ($value) => filled($value))) }}"
                class="px-3 py-1.5 rounded-lg text-sm {{ $status === $value ? 'bg-emerald-600 text-white font-semibold' : 'bg-gray-800 text-gray-400 hover:text-gray-200' }}">{{ $filter['label'] }}</a>
         @endforeach
     </nav>
@@ -41,7 +41,14 @@
                         <td class="px-4 py-3 text-gray-500">{{ $case->updated_at?->format('d M Y, h:i A') }}</td>
                     </tr>
                 @empty
-                    <tr><td colspan="7" class="px-4 py-10 text-center text-gray-500">No support cases in this view.</td></tr>
+                    @if($cases->total() > 0)
+                        <tr><td colspan="7" class="px-4 py-10 text-center text-gray-500">
+                            No support cases on this page.
+                            <a class="underline" href="{{ $cases->url(1) }}">View first page</a>
+                        </td></tr>
+                    @else
+                        <tr><td colspan="7" class="px-4 py-10 text-center text-gray-500">No support cases in this view.</td></tr>
+                    @endif
                 @endforelse
             </tbody>
         </table>

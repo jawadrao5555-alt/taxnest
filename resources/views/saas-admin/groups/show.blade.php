@@ -71,7 +71,8 @@
                 </div>
                 @if($canManageCompanyLifecycle)
                 <form method="POST" action="{{ route('saas.admin.groups.detach', [$group->id, $company->id]) }}"
-                      onsubmit="return confirm('Detach {{ addslashes($company->name) }} from this group? It will not be re-added automatically.');">
+                      data-detach-prompt="Detach {{ $company->name }} from this group? It will not be re-added automatically."
+                      onsubmit="return confirm(this.dataset.detachPrompt);">
                     @csrf
                     <button type="submit" class="px-3 py-1.5 bg-gray-800 hover:bg-red-900/40 text-gray-400 hover:text-red-300 text-xs rounded-lg transition">Detach</button>
                 </form>

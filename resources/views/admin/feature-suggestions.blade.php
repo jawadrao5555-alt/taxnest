@@ -192,7 +192,14 @@
                                     </td>
                                 </tr>
                             @empty
+                                @if($suggestions->total() > 0)
+                                    <tr><td colspan="5" class="px-4 py-10 text-center">
+                                        No suggestions on this page.
+                                        <a class="underline" href="{{ route('admin.feature-suggestions', in_array($status, \App\Models\FeatureSuggestion::STATUSES, true) ? ['status' => $status] : []) }}">View first page</a>
+                                    </td></tr>
+                                @else
                                 <tr><td colspan="5" class="px-4 py-10 text-center text-gray-400">No suggestions yet.</td></tr>
+                                @endif
                             @endforelse
                         </tbody>
                     </table>

@@ -19,6 +19,8 @@ final class PublishedAgentDownloadRefreshTest extends TestCase
     private const API = 'https://api.github.com/repos/'.self::SOURCE.'/releases/tags/v1.13.23';
     private const ASSETS = self::BASE.'download/v1.13.23/';
 
+    private array $manifestTimeoutAttempts = [];
+
     private function fakeBuild(string $scenario = 'ok'): void
     {
         $sha = str_repeat('a', 40);
@@ -61,7 +63,7 @@ final class PublishedAgentDownloadRefreshTest extends TestCase
 
                 return Http::response('', 302, ['Location' => $location]);
             }
-            if ($scenario === 'wrong-build') {
+            if (in_array($scenario, ['wrong-build', 'manifest-timeout'], true)) {
                 // A valid older public mirror cannot rescue a conflicting newer build.
                 $mirror = 'jawadrao5555-alt/nestpos-releases';
                 $older = static fn ($body) => json_decode(str_replace(
@@ -76,9 +78,17 @@ final class PublishedAgentDownloadRefreshTest extends TestCase
                 }
             }
             if ($request->url() === self::API || $request->url() === 'https://api.github.com/repos/'.self::SOURCE.'/releases/latest') {
+                if ($scenario === 'metadata-outage' && !Cache::has('fixture:metadata-restored')) {
+                    return Http::response([], 503);
+                }
                 return Http::response($release, $scenario === 'timeout' ? 503 : 200);
             }
             if ($request->url() === self::ASSETS.'release-manifest.json') {
+                if ($scenario === 'manifest-timeout') {
+                    // A synchronous throw happens before Laravel records a response pair.
+                    $this->manifestTimeoutAttempts[] = [$request->method(), $request->url()];
+                    throw new \Illuminate\Http\Client\ConnectionException('Fictional manifest timeout');
+                }
                 if ($scenario === 'raced') {
                     Cache::put(self::KEY, ['tag' => 'v1.13.24', 'version' => '1.13.24', 'available' => true], 600);
                 }
@@ -160,6 +170,50 @@ final class PublishedAgentDownloadRefreshTest extends TestCase
         AgentReleaseInventory::refresh();
         $this->assertCount(1, Http::recorded(fn (Request $r) => $r->url() === self::API));
         $this->assertSame(self::OLD, AgentManagementController::latestReleaseInfo());
+    }
+
+    public function test_manifest_connection_failure_does_not_advertise_an_older_mirror(): void
+    {
+        $this->fakeBuild('manifest-timeout');
+        $url = route('public.agent.download', ['type' => 'exe']);
+        $this->get($url)->assertStatus(503)->assertJsonPath('reason', 'manifest_unreadable');
+        $info = AgentReleaseInventory::current();
+        $this->assertSame('v1.13.23', $info['tag']);
+        $this->assertFalse($info['available']);
+        $this->assertSame([], $info['assets']);
+        $this->assertSame([['GET', self::ASSETS.'release-manifest.json']], $this->manifestTimeoutAttempts);
+        $this->assertArrayNotHasKey('exe', $info);
+        $this->assertArrayNotHasKey('zip', $info);
+        $this->assertArrayNotHasKey('legacy_zip', $info);
+        $this->get(route('public.agent.download', ['type' => 'zip']))
+            ->assertStatus(503)->assertJsonPath('reason', 'manifest_unreadable');
+        Http::assertSent(fn (Request $r) => str_contains($r->url(), '/nestpos-releases/releases/download/v1.13.22/'));
+    }
+
+    public function test_empty_candidate_cache_can_outlive_upstream_outage_then_revalidate_on_expiry(): void
+    {
+        $this->fakeBuild('metadata-outage');
+        $url = route('public.agent.download', ['type' => 'zip']);
+        $this->get($url)->assertStatus(503)->assertJsonPath('reason', 'release_unavailable');
+        $count = Http::recorded()->count();
+        Cache::put('fixture:metadata-restored', true, 900);
+        $this->travel(120)->seconds();
+        $this->get($url)->assertStatus(503)->assertJsonPath('reason', 'release_unavailable');
+        Http::assertSentCount($count);
+        $this->travel(481)->seconds();
+        $this->get($url)->assertRedirect(self::ASSETS.'TaxNest-PRA-Agent-Windows.zip')
+            ->assertHeader('X-Agent-SHA256', str_repeat('c', 64));
+    }
+
+    public function test_refresh_can_recover_a_cached_outage_only_after_full_validation(): void
+    {
+        $this->fakeBuild('metadata-outage');
+        $url = route('public.agent.download', ['type' => 'exe']);
+        $this->get($url)->assertStatus(503)->assertJsonPath('reason', 'release_unavailable');
+        Cache::put('fixture:metadata-restored', true, 900);
+        AgentReleaseInventory::refresh();
+        $this->get($url)->assertRedirect(self::ASSETS.'TaxNest-Agent-Setup-1.13.23.exe')
+            ->assertHeader('X-Agent-SHA256', str_repeat('b', 64));
     }
 
     public static function rejectedReleases(): array

@@ -81,7 +81,11 @@
 
         {{-- ══ The acts ══ --}}
         <div class="rounded-2xl bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 overflow-hidden">
-            @if($events->isEmpty())
+            @if($events->isEmpty() && $events->total() > 0)
+                <a class="block p-4 text-center underline" href="{{ $events->url(1) }}">
+                    {{ __('health.audit_trail_title') }} (1 / {{ $events->lastPage() }})
+                </a>
+            @elseif($events->isEmpty())
                 <p class="px-5 py-12 text-sm text-center text-gray-500 dark:text-gray-400">{{ __('health.audit_no_events') }}</p>
             @else
                 <div class="overflow-x-auto">

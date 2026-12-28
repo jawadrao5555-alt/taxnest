@@ -111,4 +111,39 @@ final class SchoolErpFeeLedgerTest extends TestCase
 
         return [$company, $owner, $term, $reference, $branch];
     }
+
+    public function test_six_views_receipt_keeps_literal_zero_escaped_and_campus_scoped(): void
+    {
+        [$school, $owner, $term, $student, $campus] = $this->school('alpha');
+        [$foreign, $foreignOwner, $foreignTerm, $foreignStudent, $foreignCampus] = $this->school('beta');
+        $otherCampus = Branch::create(['company_id' => $school->id, 'name' => 'Restricted campus', 'code' => 'RESTRICTED', 'is_active' => true]);
+        $viewer = User::create(['company_id' => $school->id, 'name' => 'Fictional viewer', 'email' => 'fees-viewer@example.invalid',
+            'password' => 'SyntheticFees!2027', 'role' => 'viewer', 'is_active' => true]);
+        DB::table('branch_user')->insert(['branch_id' => $otherCampus->id, 'user_id' => $viewer->id, 'access_level' => 'read_only']);
+
+        $schedule = ['term_id' => $term, 'label' => 'Private school fees', 'amount' => '100.00', 'due_on' => '2027-01-20'];
+        $this->actingAs($owner, SchoolErpPanel::GUARD)->post(route('school-erp.fees.schedule'), $schedule)->assertRedirect();
+        $scheduleId = DB::table('school_erp_fee_schedules')->where('company_id', $school->id)->value('id');
+        $this->post(route('school-erp.fees.issue'), ['student_reference' => $student, 'schedule_id' => $scheduleId])->assertRedirect();
+        $invoice = DB::table('school_erp_fee_invoices')->where('company_id', $school->id)->value('id');
+        $this->post(route('school-erp.fees.receive', $invoice), [
+            'amount' => '40', 'request_key' => (string) Str::uuid(), 'method' => 'cash',
+        ])->assertRedirect();
+        $receipt = DB::table('school_erp_fee_payments')->where('company_id', $school->id)->value('id');
+
+        $url = route('school-erp.fees.receipt', $receipt);
+        $prefix = '<p>'.e(__('school_erp_fees.reference')).' · ';
+        foreach ([null, '', '<tag>&', '00', '0'] as $reference) {
+            DB::table('school_erp_fee_payments')->where('company_id', $school->id)
+                ->where('id', $receipt)->update(['reference' => $reference]);
+            $page = $this->get($url)->assertOk()->assertSeeText('PKR 40.00');
+            if ($reference === null || $reference === '') {
+                $page->assertDontSee($prefix, false);
+            } else {
+                $page->assertSee($prefix.e($reference).'</p>', false)->assertDontSee('<tag>&', false);
+            }
+        }
+        $this->actingAs($viewer, SchoolErpPanel::GUARD)->getJson($url)->assertNotFound();
+        $this->actingAs($foreignOwner, SchoolErpPanel::GUARD)->getJson($url)->assertNotFound();
+    }
 }

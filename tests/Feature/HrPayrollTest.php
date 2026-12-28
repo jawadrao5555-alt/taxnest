@@ -219,4 +219,50 @@ final class HrPayrollTest extends TestCase
             'absent_after_minutes' => 30,
         ]);
     }
+
+    public function test_six_views_payroll_recovery_is_scoped_to_workspace_and_recipient(): void
+    {
+        $first = $this->workspace('First fictional workspace');
+        $second = $this->workspace('Second fictional workspace');
+        $owner = $this->member($first, 'owner');
+        $recipient = $this->member($first, 'employee');
+        $colleague = $this->member($first, 'employee');
+        $otherOwner = $this->member($second, 'owner');
+        $employee = $first->employees()->create(['employee_number' => 'E1', 'full_name' => 'Recipient fixture', 'user_id' => $recipient->id]);
+        $foreign = $second->employees()->create(['employee_number' => 'F1', 'full_name' => 'Foreign fixture']);
+        $base = '/hr/workspaces/'.$first->id;
+
+        $this->actingAs($owner, 'hr')->get($base.'/payroll?page=2')->assertOk()
+            ->assertSeeText('No payroll periods yet.')->assertDontSeeText('Go to first page');
+        $this->post($base.'/payroll', ['month' => '2026-10'])->assertRedirect();
+        $period = $first->payrollPeriods()->sole();
+        $path = $base.'/payroll/'.$period->id;
+        $input = ['employee_id' => $foreign->id, 'version' => 1, 'basic' => '1500', 'allowances' => '0', 'overtime' => '0', 'deductions' => '0', 'bonus' => '0'];
+        $this->postJson($path.'/lines', $input)->assertNotFound();
+        $this->post($path.'/lines', array_replace($input, ['employee_id' => $employee->id]))->assertRedirect($path);
+        $line = $period->lines()->sole();
+        $ownPath = $base.'/payslips/'.$period->id.'/'.$line->id;
+
+        $index = $this->get($base.'/payroll?page=2')->assertOk()->assertSeeText('No payroll periods on this page.')
+            ->assertDontSeeText('No payroll periods yet.');
+        $link = $index->viewData('periods')->url(1);
+        $this->assertSame(url($base.'/payroll').'?page=1', $link);
+        $index->assertSee('href="'.e($link).'">Go to first page</a>', false);
+        $this->get($link)->assertOk()->assertSeeText('October 2026')->assertDontSeeText('Go to first page');
+        $self = $base.'/payslips?page=2';
+        $this->actingAs($recipient, 'hr')->get($self)->assertOk()
+            ->assertSeeText('No approved payslips yet.')->assertDontSeeText('Go to first page');
+        $this->getJson($base.'/payroll?page=2')->assertForbidden();
+        $this->actingAs($owner, 'hr')->post($path.'/approve', ['version' => 2])->assertRedirect($path);
+        $page = $this->actingAs($recipient, 'hr')->get($self)->assertOk()
+            ->assertSeeText('No approved payslips on this page.')->assertDontSeeText('No approved payslips yet.');
+        $link = $page->viewData('payslips')->url(1);
+        $this->assertSame(url($base.'/payslips').'?page=1', $link);
+        $page->assertSee('href="'.e($link).'">Go to first page</a>', false);
+        $this->get($link)->assertOk()->assertSeeText('October 2026 payslip')->assertSee(url($ownPath));
+        $this->actingAs($colleague, 'hr')->get($self)->assertOk()
+            ->assertSeeText('No approved payslips yet.')->assertDontSeeText('Go to first page');
+        $this->getJson($ownPath)->assertNotFound();
+        $this->actingAs($otherOwner, 'hr')->getJson($link)->assertForbidden();
+    }
 }

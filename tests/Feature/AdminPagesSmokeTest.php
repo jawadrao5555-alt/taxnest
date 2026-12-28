@@ -467,4 +467,45 @@ class AdminPagesSmokeTest extends TestCase
             $this->get($url)->assertRedirect('/admin/login');
         }
     }
+
+    public function test_six_views_admin_all_users_empty_stale_and_valid_pages(): void
+    {
+        $path = '/admin/all-users';
+        $this->get($path.'?page=2')->assertRedirect('/admin/login');
+        $this->actingAsAdmin()->get($path.'?page=2')->assertOk()
+            ->assertSeeText('No users found.')->assertDontSeeText('Return to the first page');
+        $this->seedData();
+        $page = $this->get($path.'?page=2')->assertOk()->assertSeeText('No users on this page.')
+            ->assertDontSeeText('No users found.');
+        $link = $page->viewData('users')->url(1);
+        $this->assertSame(url($path).'?page=1', $link);
+        $page->assertSee('href="'.e($link).'">Return to the first page</a>', false);
+        $this->get($link)->assertOk()->assertSeeText('Smoke DI Co Admin')->assertDontSeeText('No users on this page.');
+        for ($i = 0; $i < 16; $i++) {
+            DB::table('users')->insert([
+                'name' => 'Fixture '.$i, 'email' => 'page'.$i.'@example.invalid',
+                'password' => 'unused', 'role' => 'company_admin', 'created_at' => now(), 'updated_at' => now(),
+            ]);
+        }
+        $valid = $this->get($path.'?page=2')->assertOk()->assertDontSeeText('Return to the first page');
+        $this->assertNotEmpty($valid->viewData('users')->items());
+    }
+
+    public function test_six_views_usage_preserves_company_branch_zero_and_period(): void
+    {
+        $path = '/admin/company-usage';
+        $this->actingAsAdmin()->get($path.'?page=2')->assertOk()
+            ->assertSeeText('No usage data yet.')->assertDontSeeText('Return to the first page');
+        $this->seedData();
+        $filters = ['company_id' => (string) DB::table('companies')->where('name', 'Smoke DI Co')->value('id'),
+            'branch_id' => '0', 'period' => 'monthly'];
+        $page = $this->get($path.'?'.http_build_query($filters + ['page' => 2]))->assertOk()
+            ->assertSeeText('No companies on this page.')->assertDontSeeText('No usage data yet.');
+        $link = $page->viewData('companies')->url(1);
+        parse_str(parse_url($link, PHP_URL_QUERY), $query);
+        $this->assertEquals($filters + ['page' => '1'], $query);
+        $page->assertSee('href="'.e($link).'">Return to the first page</a>', false);
+        $back = $this->get($link)->assertOk()->assertSeeText('Smoke DI Co')->assertDontSeeText('No companies on this page.');
+        $this->assertSame(1, $back->viewData('companies')->total());
+    }
 }

@@ -345,4 +345,40 @@ class InventoryRowHistoryTest extends TestCase
         }
         $this->assertSame($before, $this->balances());
     }
+
+    public function test_single_stock_product_history_renders_one_existing_movement(): void
+    {
+        Http::preventStrayRequests();
+        $org = $this->tenant('ROW004');
+        $product = $this->product($org, 'Legacy');
+        $row = $this->stock($product, null, 23);
+        $id = $this->record($row, 'LEGACY');
+        $this->actingAs($this->actor($org, 'company_admin'));
+        $before = $this->balances();
+        $page = $this->get(route('inventory.product-movements', $product->id))->assertOk();
+        $this->assertSame($before, $this->balances());
+        $this->assertSame(1, $this->document($page)->query('//tbody/tr[td[normalize-space(.)="LEGACY"]]')->length);
+        $this->assertRow($page, $row, [$id]);
+    }
+
+    public function test_single_stock_bookmark_requires_active_authorized_branch(): void
+    {
+        Http::preventStrayRequests();
+        $org = $this->tenant('ROW005');
+        $product = $this->product($org, 'Scoped');
+        $east = Branch::create(['company_id'=>$org->id, 'name'=>'East', 'code'=>'East', 'is_active'=>true]);
+        $west = Branch::create(['company_id'=>$org->id, 'name'=>'West', 'code'=>'West', 'is_active'=>true]);
+        $row = $this->stock($product, $east->id, 0);
+        $id = $this->record($row, 'EAST-ONLY');
+        $before = $this->balances();
+        $legacy = route('inventory.product-movements', $product->id);
+        $this->actingAs($this->actor($org, 'pos_cashier', $west->id));
+        $this->get($legacy)->assertOk()->assertViewMissing('movements')->assertDontSee('EAST-ONLY');
+        $this->actingAs($this->actor($org, 'pos_manager', $east->id));
+        $this->assertRow($this->get($legacy)->assertSee('EAST-ONLY'), $row, [$id]);
+        $this->get($legacy.'?page=2')->assertViewMissing('movements');
+        Branch::whereKey($east->id)->update(['is_active'=>false]);
+        $this->get($legacy)->assertOk()->assertViewMissing('movements')->assertDontSee('EAST-ONLY');
+        $this->assertSame($before, $this->balances());
+    }
 }

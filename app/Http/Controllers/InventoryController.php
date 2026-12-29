@@ -177,7 +177,9 @@ class InventoryController extends Controller
         $stocks = InventoryStock::where('company_id', $companyId)->where('product_id', $product->id);
         $view = 'inventory.product-movements';
 
-        // Old bookmarks carry no selection. Never guess one, even after access changes.
+        // Resolve a product-only bookmark only when the entire product has one
+        // stock row and that row is authorized. Never infer from a filtered subset.
+        $historyUrl = null;
         if (!$request->hasAny(['stock_id', 'history_branch'])) {
             $rows = $stocks->get(['id', 'product_id', 'branch_id']);
             $links = $this->historyLinks($rows, $request);
@@ -195,13 +197,19 @@ class InventoryController extends Controller
                 $choices[$links[$row->id]] = $row->branch_id;
             }
 
-            return view($view, compact('product', 'choices', 'reconcile'));
-        }
+            if ($rows->count() !== 1 || count($choices) !== 1 || $request->has('page')) {
+                return view($view, compact('product', 'choices', 'reconcile'));
+            }
 
-        $input = $request->validate([
-            'stock_id' => ['required', 'integer', 'min:1'],
-            'history_branch' => ['required', 'string', 'regex:/\A(?:none|[1-9][0-9]*)\z/'],
-        ]);
+            $only = $rows->sole();
+            $historyUrl = $links[$only->id];
+            $input = ['stock_id' => $only->id, 'history_branch' => (string) ($only->branch_id ?? 'none')];
+        } else {
+            $input = $request->validate([
+                'stock_id' => ['required', 'integer', 'min:1'],
+                'history_branch' => ['required', 'string', 'regex:/\A(?:none|[1-9][0-9]*)\z/'],
+            ]);
+        }
         $stock = (clone $stocks)->findOrFail($input['stock_id']);
         $branch = $stock->branch_id;
         abort_unless((string) ($branch ?? 'none') === $input['history_branch'], 404);
@@ -226,7 +234,7 @@ class InventoryController extends Controller
         }
         abort_unless($matching->count() === 1 && (int) $matching->first() === (int) $stock->id, 404);
 
-        return view($view, compact('product', 'movements', 'stock'));
+        return view($view, compact('product', 'movements', 'stock', 'historyUrl'));
     }
 
     public function apiStockCheck($productId)

@@ -33,6 +33,11 @@
                     <p>No authorized stock row is available for this product.</p>
                 @endif
             @else
+            @if($historyUrl)
+                <ul aria-label="Stock history link">
+                    <li><a class="underline" href="{{ $historyUrl }}">{{ $stock->branch_id === null ? 'Unassigned' : 'Branch #'.$stock->branch_id }}</a></li>
+                </ul>
+            @endif
             <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
                 <div class="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-100 dark:border-gray-700 p-4 text-center">
                     <p class="text-2xl font-bold {{ $stock->quantity <= 0 ? 'text-red-600' : ($stock->isLowStock() ? 'text-amber-600' : 'text-emerald-600') }}">{{ number_format($stock->quantity, $stock->quantity == intval($stock->quantity) ? 0 : 4) }}</p>

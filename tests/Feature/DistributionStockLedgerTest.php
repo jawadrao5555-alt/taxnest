@@ -20,6 +20,39 @@ class DistributionStockLedgerTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_supplier_index_disambiguates_duplicate_delete_targets(): void
+    {
+        [$owner] = $this->tenant('CUES');
+        [$other] = $this->tenant('AWAY');
+        $name = "O'Neil \"A\" & <B>\nSecond line";
+        $create = fn ($user) => \App\Models\Supplier::create([
+            'company_id' => $user->company_id, 'name' => $name, 'is_active' => true,
+        ]);
+        $first = $create($owner);
+        $second = $create($owner);
+        $foreign = $create($other);
+        $page = $this->actingAs($owner)->get(route('suppliers.index'))->assertOk();
+        $page->assertDontSee('action="'.route('suppliers.destroy', $foreign->id).'"', false);
+        $doc = new \DOMDocument();
+        self::assertTrue($doc->loadHTML('<?xml encoding="UTF-8">'.$page->getContent(),
+            LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING));
+        $xpath = new \DOMXPath($doc);
+        self::assertSame(2, $xpath->query('//form[@data-supplier-name]')->length);
+        foreach ([$first, $second] as $supplier) {
+            $url = route('suppliers.destroy', $supplier->id);
+            $forms = $xpath->query('//form[@action="'.$url.'"]');
+            self::assertSame(1, $forms->length);
+            $form = $forms->item(0);
+            self::assertSame('POST', strtoupper($form->getAttribute('method')));
+            self::assertSame($name, $form->getAttribute('data-supplier-name'));
+            self::assertSame("return confirm('Delete supplier #".$supplier->id."?\\n' + this.dataset.supplierName)", $form->getAttribute('onsubmit'));
+            self::assertSame(1, $xpath->query('.//input[@name="_method" and @value="DELETE"]', $form)->length);
+            self::assertSame(1, $xpath->query('.//input[@name="_token"]', $form)->length);
+            self::assertSame(1, $xpath->query('.//button[@type="submit" and @title="Delete supplier #'.$supplier->id.'"]', $form)->length);
+            self::assertSame(1, $xpath->query('ancestor::tr[1]/td[1]/span[normalize-space(.)="#'.$supplier->id.'"]', $form)->length);
+        }
+    }
+
     public function test_supplier_delete_cannot_orphan_a_distribution_receipt_or_prevent_original_credit(): void
     {
         [$owner, $warehouse, $item, $units] = $this->tenant('RETAIN');

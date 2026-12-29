@@ -385,11 +385,11 @@
                                 <span class="inline-flex items-center px-2 py-0.5 rounded-full bg-white/20 backdrop-blur text-[10px] font-bold uppercase tracking-wider">{{ \App\Support\PosVocabulary::audienceOptions()[$profileFamily] ?? ucfirst(str_replace('_', ' ', $profileFamily)) }}</span>
                                 <a href="/admin/company/{{ $company->id }}/pos-features" class="inline-flex items-center px-2 py-0.5 rounded-full bg-amber-400/30 hover:bg-amber-400/40 backdrop-blur text-[10px] font-bold uppercase tracking-wider">{{ $profileExtraCount }} {{ \Illuminate\Support\Str::plural('extra', $profileExtraCount) }}</a>
                             </div>
-                            <h4 class="text-lg font-extrabold mb-1">Manage POS Features for this Company</h4>
-                            <p class="text-xs text-white/85 max-w-xl">Override the company's POS configuration — switch industry preset, toggle modules (KOT, KDS, recipes, inventory, etc.), set UI density. All changes are audit-logged.</p>
+                            <h4 class="text-lg font-extrabold mb-1">{{ $canManageBilling ? 'Manage POS Features for this Company' : 'View POS Features for this Company' }}</h4>
+                            <p class="text-xs text-white/85 max-w-xl">{{ $canManageBilling ? 'Manage modules and UI density. Only super admins can change the industry preset. All changes are audit-logged.' : 'Review the industry preset, modules and extras. This panel is read-only for your account.' }}</p>
                         </div>
                         <a href="/admin/company/{{ $company->id }}/pos-features" class="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-white text-purple-700 text-sm font-bold hover:bg-purple-50 transition shadow-lg whitespace-nowrap">
-                            Open Override Panel
+                            {{ $canManageBilling ? 'Open Override Panel' : 'View POS Features' }}
                             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M14 5l7 7m0 0l-7 7m7-7H3"/></svg>
                         </a>
                     </div>

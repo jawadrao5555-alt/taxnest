@@ -75,7 +75,7 @@ class SupportInboxController extends Controller
             ? $request->query('status')
             : null;
         $identifier = $request->validate(['company_id' => ['nullable', 'string', 'max:32']])['company_id'] ?? null;
-        $query = SupportCase::query()->with(['company', 'assignedAdmin'])->latest('updated_at');
+        $query = SupportCase::query()->with(['company', 'assignedAdmin'])->latest('updated_at')->orderByDesc('id');
         if ($status) {
             $query->where('status', $status);
         }

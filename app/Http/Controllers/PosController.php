@@ -11118,11 +11118,24 @@ class PosController extends Controller
         return $actor?->isPosAdmin() && !in_array($actor->pos_role, ['pos_cashier', 'local_viewer'], true);
     }
 
+    private function checkoutDefaultActor(int $companyId, bool $lock = false): bool
+    {
+        $query = \App\Models\User::where('company_id', $companyId)
+            ->whereKey(auth('pos')->id())->where('is_active', true);
+        $actor = ($lock ? $query->lockForUpdate() : $query)->first();
+        return $actor?->isPosAdmin()
+            && !in_array($actor->pos_role, ['pos_cashier', 'archive_viewer', 'local_viewer', 'pos_kitchen', 'pos_rider', 'pos_delivery', 'pos_waiter'], true)
+            && \App\Services\PosAccessService::customAllows($actor, 'customers') !== false;
+    }
+
     private function checkoutChoicesResponse(Request $request, string $phone, bool $conflict = false)
     {
         $fbr = $request->routeIs('fbrpos.*');
         $result = PosCustomerPhoneIdentity::checkoutChoices((int) app('currentCompanyId'), $phone, $fbr);
         $result['can_edit_phone'] = $this->canCorrectCheckoutPhone($request);
+        if (!$fbr && $request->boolean('check_default_address')) {
+            $result['can_update_default_address'] = $this->checkoutDefaultActor((int) app('currentCompanyId'));
+        }
         $result['manage_url'] = null;
         if (in_array($result['status'], ['inactive', 'ambiguous'], true)) {
             $user = auth($fbr ? 'fbrpos' : 'pos')->user();
@@ -11309,11 +11322,33 @@ class PosController extends Controller
             'address' => 'required|string|max:500',
             'label' => 'nullable|string|max:50',
             'expected_address' => 'required|string',
+            'checkout_identity' => 'sometimes|required|array:id,name,phone',
+            'checkout_identity.id' => 'required_with:checkout_identity|integer|min:1',
+            'checkout_identity.name' => 'required_with:checkout_identity|string|max:255',
+            'checkout_identity.phone' => 'required_with:checkout_identity|string|max:30',
             'expected_label' => 'present|nullable|string|max:50',
         ]);
 
         return DB::transaction(function () use ($companyId, $customer, $address, $data) {
+            if (isset($data['checkout_identity'])) {
+                // Serialize with checkout creation and contact changes, then reload the actor.
+                \App\Models\Company::whereKey($companyId)->lockForUpdate()->firstOrFail();
+                abort_unless($this->checkoutDefaultActor((int) $companyId, true), 403);
+            }
             $profile = PosCustomer::where('company_id', $companyId)->lockForUpdate()->findOrFail($customer);
+            // Checkout must identify the same active, unique phone owner at write time.
+            // Ordinary address-book requests retain their existing contract.
+            if (isset($data['checkout_identity'])) {
+                $identity = $data['checkout_identity'];
+                if ($address !== 0 || (int) $identity['id'] !== $customer
+                    || trim((string) $profile->name) !== trim($identity['name'])
+                    || trim((string) $profile->phone) !== trim($identity['phone'])
+                    || !PosCustomerPhoneIdentity::completeCheckoutPhone($identity['phone'])
+                    || !PosCustomerPhoneIdentity::activeProfile($profile)
+                    || !PosCustomerPhoneIdentity::uniquelyIdentifies($profile)) {
+                    return response()->json(['message' => __('pos.customer_contact_changed')], 409);
+                }
+            }
             $extras = \App\Models\PosCustomerAddress::where('company_id', $companyId)
                 ->where('customer_id', $customer)->lockForUpdate()->get();
             $extra = $address === 0 ? null : $extras->firstWhere('id', $address);
@@ -11345,6 +11380,7 @@ class PosController extends Controller
 
             return response()->json([
                 'success' => true,
+                ...(isset($data['checkout_identity']) ? ['customer_id' => $customer] : []),
                 'address' => ['id' => $address, 'label' => $extra ? $label : 'Default', 'address' => $text],
             ])->header('Cache-Control', 'private, no-store');
         }, 3);

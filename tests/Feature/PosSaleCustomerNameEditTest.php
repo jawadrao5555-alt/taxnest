@@ -51,6 +51,80 @@ class PosSaleCustomerNameEditTest extends TestCase
         ]);
     }
 
+    public function test_imported_customer_delivery_address_scopes_survive_fresh_phone_lookups(): void
+    {
+        $shop = $this->company('Fixture');
+        $admin = $this->user($shop, 'pos_admin');
+        $foreign = $this->customer($this->company('Other shop'), 'Fixture', '03000000058');
+        $file = \Illuminate\Http\UploadedFile::fake()->createWithContent('fixture.csv',
+            "\xEF\xBB\xBFName,Phone,Address\nFixture,03000000058,Original\nFixture,03000000059,Other\n");
+        $this->actingAs($admin, 'pos')->post('/pos/customers/import', ['file' => $file])
+            ->assertRedirect()->assertSessionHasNoErrors()->assertSessionHas('success');
+        $customer = PosCustomer::where('company_id', $shop->id)->where('phone', '03000000058')->sole();
+        $id = $customer->id;
+        $lookup = '/pos/restaurant/api/customer-lookup?phone='.rawurlencode('+92 300 0000058');
+        $book = '/pos/api/customer-addresses';
+        $list = $book.'?customer_id='.$id;
+        $default = "/pos/customers/{$id}/addresses/0";
+        $change = ['expected_address' => 'Original', 'expected_label' => null, 'address' => 'New gate'];
+        $identity = ['id' => $id, 'name' => 'Fixture', 'phone' => '03000000058'];
+        $change['checkout_identity'] = $identity;
+        $preflight = ['phone' => $identity['phone'], 'check_default_address' => true];
+        $this->postJson('/pos/api/customers/resolve', $preflight)
+            ->assertOk()->assertJsonPath('can_update_default_address', true)->assertJsonPath('matches.0.id', $id);
+        $this->getJson($lookup)->assertOk()->assertJsonPath('customer.id', $id)->assertJsonPath('customer.address', 'Original');
+        $this->patchJson("/pos/api/customers/{$id}/name", [
+            'name' => 'Fixture', 'expected_name' => 'Fixture', 'expected_phone' => '03000000058',
+        ])->assertOk()->assertJsonPath('customer.address', 'Original');
+        $this->postJson($book, ['customer_id' => $foreign->id, 'address' => 'Wrong'])->assertNotFound();
+        $this->getJson($book.'?customer_id='.$foreign->id)->assertOk()->assertJsonCount(0, 'addresses');
+        $this->actingAs($this->user($shop), 'pos')->patchJson($default, $change)->assertRedirect(route('pos.dashboard'));
+        $this->postJson('/pos/api/customers/resolve', $preflight)->assertOk()->assertJsonPath('can_update_default_address', false);
+        $this->assertSame('Original', $customer->fresh()->address);
+        $added = $this->postJson($book, ['customer_id' => $id, 'address' => 'Side gate'])
+            ->assertOk()->assertJsonPath('success', true)->json('address.id');
+        $this->assertGreaterThan(0, $added);
+        $this->getJson($lookup)->assertOk()->assertJsonPath('customer.address', 'Original');
+        $this->getJson($list)->assertOk()->assertJsonPath('addresses.0.id', 0)
+            ->assertJsonPath('addresses.0.address', 'Original')->assertJsonPath('addresses.1.address', 'Side gate');
+        $this->actingAs($admin, 'pos');
+        // Simulate a role change after login without refreshing the authenticated object.
+        \Illuminate\Support\Facades\DB::table('users')->where('id', $admin->id)
+            ->update(['role' => 'staff', 'pos_role' => 'pos_cashier']);
+        $this->postJson('/pos/api/customers/resolve', $preflight)
+            ->assertOk()->assertJsonPath('can_update_default_address', false);
+        $this->patchJson($default, $change)->assertForbidden();
+        $this->assertSame('Original', $customer->fresh()->address);
+        \Illuminate\Support\Facades\DB::table('users')->where('id', $admin->id)
+            ->update(['role' => 'company_admin', 'pos_role' => 'pos_admin']);
+        $this->actingAs($admin->fresh(), 'pos');
+        $this->patchJson("/pos/customers/{$foreign->id}/addresses/0", $change)->assertNotFound();
+        foreach ([['id' => $foreign->id], ['phone' => '03000000059'], ['name' => 'Stale']] as $wrong) {
+            $this->patchJson($default, ['checkout_identity' => $wrong + $identity] + $change)->assertConflict();
+        }
+        $this->patchJson($default, ['address' => 'SIDE GATE'] + $change)->assertUnprocessable();
+        $customer->update(['is_active' => false]);
+        $this->patchJson($default, $change)->assertConflict();
+        $customer->update(['is_active' => true]);
+        $this->patchJson($default, $change)->assertOk()->assertJsonPath('success', true)
+            ->assertJsonPath('customer_id', $id)->assertJsonPath('address.id', 0)
+            ->assertJsonPath('address.address', 'New gate');
+        $this->patchJson($default, $change)->assertConflict();
+        $this->patchJson("/pos/customers/{$id}/addresses/{$added}", [
+            'expected_address' => 'Side gate', 'expected_label' => null, 'address' => 'Annex',
+        ])->assertOk();
+        $this->assertSame('New gate', $customer->fresh()->address);
+        $this->assertNull($foreign->fresh()->address);
+        $this->assertDatabaseHas('pos_customers', ['company_id' => $shop->id, 'phone' => '03000000059', 'address' => 'Other']);
+        $this->getJson($lookup)->assertOk()->assertJsonPath('customer.id', $id)->assertJsonPath('customer.address', 'New gate');
+        $this->getJson($list)->assertOk()->assertJsonPath('addresses.0.address', 'New gate')
+            ->assertJsonPath('addresses.1.address', 'Annex');
+        $this->customer($shop, 'Shared', '923000000058');
+        $this->patchJson($default, ['expected_address' => 'New gate', 'address' => 'Wrong'] + $change)->assertConflict();
+        $this->assertSame('New gate', $customer->fresh()->address);
+        $this->getJson($lookup)->assertOk()->assertJsonPath('found', false)->assertJsonPath('ambiguous', true);
+    }
+
     public function test_cashier_can_correct_customer_name_but_cannot_change_phone(): void
     {
         $company = $this->company('PRA Shop');

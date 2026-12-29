@@ -59,25 +59,34 @@ class SupplierController extends Controller
     public function update(Request $request, $id)
     {
         $companyId = auth()->user()->company_id;
-        $supplier = Supplier::where('company_id', $companyId)->findOrFail($id);
+        return DB::transaction(function () use ($companyId, $id, $request) {
+            $supplier = Supplier::where('company_id', $companyId)->lockForUpdate()->findOrFail($id);
 
-        $validated = $request->validate([
-            'name' => 'required|string|max:255',
-            'ntn' => 'nullable|string|max:50',
-            'cnic' => 'nullable|string|max:20',
-            'phone' => 'nullable|string|max:50',
-            'email' => 'nullable|email|max:255',
-            'address' => 'nullable|string|max:500',
-            'city' => 'nullable|string|max:100',
-            'contact_person' => 'nullable|string|max:255',
-            'notes' => 'nullable|string|max:1000',
-            'is_active' => 'boolean',
-        ]);
+            $validated = $request->validate([
+                'name' => 'required|string|max:255',
+                'ntn' => 'nullable|string|max:50',
+                'cnic' => 'nullable|string|max:20',
+                'phone' => 'nullable|string|max:50',
+                'email' => 'nullable|email|max:255',
+                'address' => 'nullable|string|max:500',
+                'city' => 'nullable|string|max:100',
+                'contact_person' => 'nullable|string|max:255',
+                'notes' => 'nullable|string|max:1000',
+                'is_active' => 'boolean',
+            ]);
 
-        $validated['is_active'] = $request->boolean('is_active');
-        $supplier->update($validated);
+            // The hidden value is the checkbox state when this editor opened.
+            if (!in_array($request->input('original_is_active'), ['0', '1'], true)
+                || $supplier->is_active !== $request->boolean('original_is_active')) {
+                return redirect()->route('suppliers.index')->with('error',
+                    'Supplier not saved. Refresh the list and reopen Edit to review the current Active status.');
+            }
 
-        return redirect()->route('suppliers.index')->with('success', 'Supplier updated.');
+            $validated['is_active'] = $request->boolean('is_active');
+            $supplier->update($validated);
+
+            return redirect()->route('suppliers.index')->with('success', 'Supplier updated.');
+        });
     }
 
     public function destroy($id)

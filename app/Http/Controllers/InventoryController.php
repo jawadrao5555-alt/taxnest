@@ -6,6 +6,7 @@ use App\Models\InventoryStock;
 use App\Models\InventoryMovement;
 use App\Models\Product;
 use App\Models\Branch;
+use App\Services\BranchContextService;
 use App\Services\InventoryService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -56,7 +57,9 @@ class InventoryController extends Controller
 
         $branches = Branch::where('company_id', $companyId)->orderBy('name')->get();
 
-        return view('inventory.index', compact('stocks', 'stats', 'search', 'branchFilter', 'stockFilter', 'branches'));
+        $historyLinks = $this->historyLinks($stocks->getCollection(), $request);
+
+        return view('inventory.index', compact('historyLinks', 'stocks', 'stats', 'search', 'branchFilter', 'stockFilter', 'branches'));
     }
 
     public function movements(Request $request)
@@ -146,21 +149,84 @@ class InventoryController extends Controller
         return redirect()->route('inventory.index')->with('success', 'Stock levels updated.');
     }
 
+    // History links only. Do not change list filters, totals or stock actions.
+    private function historyLinks(iterable $stocks, Request $request): array
+    {
+        $access = app(BranchContextService::class);
+        $actor = $request->user();
+        $allowed = $links = [];
+        foreach ($stocks as $stock) {
+            $branch = $stock->branch_id ?? 'none';
+            $allowed[$branch] ??= $access->canReadReportBranch($actor, $stock->branch_id);
+            if ($allowed[$branch]) {
+                $links[$stock->id] = route('inventory.product-movements', [
+                    'productId' => $stock->product_id, 'stock_id' => $stock->id, 'history_branch' => $branch,
+                ]);
+            }
+        }
+
+        return $links;
+    }
+
     public function productMovements($productId, Request $request)
     {
-        $companyId = auth()->user()->company_id;
+        $actor = $request->user();
+        $companyId = $actor->company_id;
+        abort_unless($companyId && preg_match('/\A[1-9][0-9]*\z/', (string) $productId), 404);
         $product = Product::where('company_id', $companyId)->findOrFail($productId);
+        $stocks = InventoryStock::where('company_id', $companyId)->where('product_id', $product->id);
+        $view = 'inventory.product-movements';
 
-        $movements = InventoryMovement::with(['branch', 'creator'])
-            ->where('company_id', $companyId)
-            ->where('product_id', $productId)
-            ->orderByDesc('created_at')
-            ->paginate(30);
+        // Old bookmarks carry no selection. Never guess one, even after access changes.
+        if (!$request->hasAny(['stock_id', 'history_branch'])) {
+            $rows = $stocks->get(['id', 'product_id', 'branch_id']);
+            $links = $this->historyLinks($rows, $request);
+            $choices = [];
+            $ambiguous = $rows->whereNull('branch_id')->count() > 1;
+            $reconcile = false;
+            foreach ($rows as $row) {
+                if (!isset($links[$row->id])) {
+                    continue;
+                }
+                if ($row->branch_id === null && $ambiguous) {
+                    $reconcile = true;
+                    continue;
+                }
+                $choices[$links[$row->id]] = $row->branch_id;
+            }
 
-        $stock = InventoryStock::where('company_id', $companyId)
-            ->where('product_id', $productId)->first();
+            return view($view, compact('product', 'choices', 'reconcile'));
+        }
 
-        return view('inventory.product-movements', compact('product', 'movements', 'stock'));
+        $input = $request->validate([
+            'stock_id' => ['required', 'integer', 'min:1'],
+            'history_branch' => ['required', 'string', 'regex:/\A(?:none|[1-9][0-9]*)\z/'],
+        ]);
+        $stock = (clone $stocks)->findOrFail($input['stock_id']);
+        $branch = $stock->branch_id;
+        abort_unless((string) ($branch ?? 'none') === $input['history_branch'], 404);
+        abort_unless(app(BranchContextService::class)->canReadReportBranch($actor, $branch), 404);
+
+        // A deleted branch can leave an additional NULL row. Movements have no stock_id.
+        if ($branch === null && (clone $stocks)->whereNull('branch_id')->count() !== 1) {
+            return view($view, ['product' => $product, 'choices' => [], 'reconcile' => true]);
+        }
+
+        $movements = InventoryMovement::with([
+            'branch' => fn ($q) => $q->where('company_id', $companyId),
+            'creator' => fn ($q) => $q->where('company_id', $companyId),
+        ])->where('company_id', $companyId)->where('product_id', $product->id)
+            ->where('branch_id', $branch)->orderByDesc('created_at')->orderByDesc('id')
+            ->paginate(30)->appends($input);
+
+        // Recheck identity after pagination, including branch deletion during the read.
+        $matching = $stocks->where('branch_id', $branch)->limit(2)->pluck('id');
+        if ($branch === null && $matching->count() > 1) {
+            return view($view, ['product' => $product, 'choices' => [], 'reconcile' => true]);
+        }
+        abort_unless($matching->count() === 1 && (int) $matching->first() === (int) $stock->id, 404);
+
+        return view($view, compact('product', 'movements', 'stock'));
     }
 
     public function apiStockCheck($productId)

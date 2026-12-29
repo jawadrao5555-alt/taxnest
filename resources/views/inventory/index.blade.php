@@ -87,7 +87,7 @@
                                 <tr class="{{ $loop->even ? 'bg-gray-50/50 dark:bg-gray-800/50' : '' }}">
                                     <td class="px-4 py-3 font-medium text-gray-900 dark:text-gray-100">{{ $stock->product->name ?? 'Unknown' }}</td>
                                     <td class="px-4 py-3 font-mono text-xs text-gray-600 dark:text-gray-400">{{ $stock->product->hs_code ?? '-' }}</td>
-                                    <td class="px-4 py-3 text-gray-600 dark:text-gray-400 text-xs">{{ $stock->branch->name ?? 'Main' }}</td>
+                                    <td class="px-4 py-3 text-gray-600 dark:text-gray-400 text-xs">{{ $stock->branch_id === null ? 'Unassigned' : ($stock->branch->name ?? 'Branch #'.$stock->branch_id) }}</td>
                                     <td class="px-4 py-3 text-right font-bold {{ $stock->quantity <= 0 ? 'text-red-600' : ($stock->isLowStock() ? 'text-amber-600' : 'text-gray-900 dark:text-gray-100') }}">
                                         {{ number_format($stock->quantity, $stock->quantity == intval($stock->quantity) ? 0 : 4) }}
                                     </td>
@@ -105,9 +105,11 @@
                                     </td>
                                     <td class="px-4 py-3">
                                         <div class="flex items-center gap-1.5">
-                                            <a href="{{ route('inventory.product-movements', $stock->product_id) }}" class="text-blue-600 hover:text-blue-800 dark:text-blue-400" title="View History">
-                                                <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
-                                            </a>
+                                            @isset($historyLinks[$stock->id])
+                                                <a href="{{ $historyLinks[$stock->id] }}" class="text-blue-600 hover:text-blue-800 dark:text-blue-400" title="View History">
+                                                    <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"/></svg>
+                                                </a>
+                                            @endisset
                                             <button onclick="openMinStockModal({{ $stock->id }}, {{ $stock->min_stock_level }}, {{ $stock->max_stock_level ?? 0 }})" class="text-purple-600 hover:text-purple-800 dark:text-purple-400" title="Set Min/Max">
                                                 <svg class="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.066 2.573c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.573 1.066c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.066-2.573c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
                                             </button>

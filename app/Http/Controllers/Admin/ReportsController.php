@@ -136,7 +136,9 @@ class ReportsController extends Controller
 
         $totalCount = $statusBreakdown->sum('cnt');
         $submittedCount = $statusBreakdown->where('fbr_status', 'submitted')->sum('cnt');
-        $failedCount = $statusBreakdown->whereIn('fbr_status', ['failed', 'pending_verification'])->sum('cnt');
+        $failedCount = $statusBreakdown->where('fbr_status', 'failed')->sum('cnt');
+        $pendingCount = $statusBreakdown->where('fbr_status', 'pending')->sum('cnt');
+        $verificationPendingCount = $statusBreakdown->where('fbr_status', 'verification_pending')->sum('cnt');
         $compliancePct = $totalCount > 0 ? round(($submittedCount / $totalCount) * 100, 2) : 0;
 
         $rows = $statusBreakdown;
@@ -144,6 +146,8 @@ class ReportsController extends Controller
             'total_count' => $totalCount,
             'submitted_count' => $submittedCount,
             'failed_count' => $failedCount,
+            'pending_count' => $pendingCount,
+            'verification_pending_count' => $verificationPendingCount,
             'compliance_pct' => $compliancePct,
         ];
 

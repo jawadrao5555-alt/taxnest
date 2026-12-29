@@ -3,7 +3,11 @@
         <div class="flex items-center justify-between flex-wrap gap-3">
             <div>
                 <h2 class="font-bold text-xl text-gray-800 dark:text-gray-100 leading-tight">{{ $product->name }}</h2>
-                <p class="text-sm text-gray-500 dark:text-gray-400 mt-0.5">HS: {{ $product->hs_code }} | Stock Movement History</p>
+                <p class="text-sm text-gray-500 dark:text-gray-400 mt-0.5">HS: {{ $product->hs_code }} | Stock Movement History
+                    @isset($stock)
+                        · {{ $stock->branch_id === null ? 'Unassigned' : 'Branch #'.$stock->branch_id }}
+                    @endisset
+                </p>
             </div>
             <a href="{{ route('inventory.index') }}" class="inline-flex items-center px-3 py-2 bg-gray-200 dark:bg-gray-600 text-gray-700 dark:text-gray-200 rounded-lg text-sm font-medium hover:bg-gray-300 dark:hover:bg-gray-500 transition">
                 <svg class="w-4 h-4 mr-1.5" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 17l-5-5m0 0l5-5m-5 5h12"/></svg>
@@ -14,7 +18,21 @@
 
     <div class="py-8">
         <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-            @if($stock)
+            @isset($choices)
+                @if($reconcile)
+                    <p role="status">Unassigned history unavailable. Multiple stock rows need reconciliation.</p>
+                @endif
+                @if($choices)
+                    <p>Select a stock row to view its history.</p>
+                    <ul>
+                        @foreach($choices as $url => $branchId)
+                            <li><a class="underline" href="{{ $url }}">{{ $branchId === null ? 'Unassigned' : 'Branch #'.$branchId }}</a></li>
+                        @endforeach
+                    </ul>
+                @elseif(!$reconcile)
+                    <p>No authorized stock row is available for this product.</p>
+                @endif
+            @else
             <div class="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-6">
                 <div class="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-100 dark:border-gray-700 p-4 text-center">
                     <p class="text-2xl font-bold {{ $stock->quantity <= 0 ? 'text-red-600' : ($stock->isLowStock() ? 'text-amber-600' : 'text-emerald-600') }}">{{ number_format($stock->quantity, $stock->quantity == intval($stock->quantity) ? 0 : 4) }}</p>
@@ -33,7 +51,6 @@
                     <p class="text-xs text-gray-500 dark:text-gray-400 mt-1">Stock Value</p>
                 </div>
             </div>
-            @endif
 
             <div class="bg-white dark:bg-gray-800 rounded-xl shadow-sm border border-gray-100 dark:border-gray-700">
                 <div class="overflow-x-auto">
@@ -63,7 +80,7 @@
                                             {{ ucfirst(str_replace('_', ' ', $mv->type)) }}
                                         </span>
                                     </td>
-                                    <td class="px-4 py-3 text-xs text-gray-600 dark:text-gray-400">{{ $mv->branch->name ?? 'Main' }}</td>
+                                    <td class="px-4 py-3 text-xs text-gray-600 dark:text-gray-400">{{ $mv->branch_id === null ? 'Unassigned' : ($mv->branch->name ?? 'Branch #'.$mv->branch_id) }}</td>
                                     <td class="px-4 py-3 text-right font-bold {{ $isIn ? 'text-green-600' : 'text-red-600' }}">
                                         {{ $isIn ? '+' : '-' }}{{ number_format($mv->quantity, $mv->quantity == intval($mv->quantity) ? 0 : 4) }}
                                     </td>
@@ -74,7 +91,13 @@
                                     <td class="px-4 py-3 text-xs text-gray-500 dark:text-gray-400">{{ $mv->creator->name ?? '-' }}</td>
                                 </tr>
                             @empty
-                                <tr><td colspan="9" class="px-4 py-8 text-center text-gray-500 dark:text-gray-400">No movements recorded for this product.</td></tr>
+                                <tr><td colspan="9" class="px-4 py-8 text-center text-gray-500 dark:text-gray-400">
+                                    @if($movements->total() > 0)
+                                        <a class="underline" href="{{ $movements->url(1) }}">View first page</a>
+                                    @else
+                                        No movements recorded for this stock row.
+                                    @endif
+                                </td></tr>
                             @endforelse
                         </tbody>
                     </table>
@@ -83,6 +106,7 @@
                     <div class="p-4 border-t border-gray-200 dark:border-gray-700">{{ $movements->links() }}</div>
                 @endif
             </div>
+            @endisset
         </div>
     </div>
 </x-app-layout>

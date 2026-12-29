@@ -5,7 +5,7 @@
 
         <div class="bg-white dark:bg-gray-800 rounded-xl shadow p-6">
             <div class="flex flex-wrap items-center justify-between gap-3 mb-4">
-                <h3 class="font-bold text-lg">Product performance ({{ count($rows) }} unique items)</h3>
+                <h3 class="font-bold text-lg">Product performance by item name ({{ count($rows) }})</h3>
                 @include('admin.reports._export-buttons', ['route' => '/admin/reports/products'])
             </div>
             <table class="w-full text-sm table-cards">

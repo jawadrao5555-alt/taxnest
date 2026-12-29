@@ -414,6 +414,186 @@ class HealthOpdCoreTest extends TestCase
         $this->get('/health/patients')->assertForbidden();
     }
 
+    /** Extract the selected option from the rendered report, never from the requested ID. */
+    private function opdFilterForm(\Illuminate\Testing\TestResponse $response, ?int $expected, string $label): array
+    {
+        $response->assertOk()->assertViewHas('doctorFilter', fn ($value) => $value === $expected);
+        $doc = new \DOMDocument();
+        $this->assertTrue($doc->loadHTML('<?xml encoding="UTF-8">'.$response->getContent(),
+            LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING));
+        $xpath = new \DOMXPath($doc);
+        $forms = $xpath->query('//form[.//select[@name="doctor_id"]]');
+        $this->assertSame(1, $forms->length);
+        $form = $forms->item(0);
+        $this->assertSame('GET', strtoupper($form->getAttribute('method')));
+        $this->assertSame(route('health.reports'), $form->getAttribute('action'));
+        $this->assertSame(1, $xpath->query('.//button[@type="submit" and not(@disabled)]', $form)->length);
+        $options = $xpath->query('.//select[@name="doctor_id" and not(@disabled)]/option', $form);
+        $this->assertGreaterThan(0, $options->length);
+        $this->assertSame('', $options->item(0)->getAttribute('value'));
+        $selected = $xpath->query('.//select[@name="doctor_id"]/option[@selected]', $form);
+        $this->assertLessThanOrEqual(1, $selected->length);
+        $option = $selected->item(0) ?? $options->item(0);
+        $this->assertFalse($option->hasAttribute('disabled'));
+        $this->assertSame((string) $expected, $option->getAttribute('value'));
+        $this->assertSame($label, trim($option->textContent));
+        foreach (['from', 'to'] as $field) {
+            $this->assertSame(1, $xpath->query('.//input[@type="date" and @name="'.$field.'" and not(@disabled)]', $form)->length);
+            $input = $xpath->query('.//input[@name="'.$field.'"]', $form)->item(0);
+            $this->assertSame($response->viewData($field), $input->getAttribute('value'));
+        }
+        $today = $xpath->query('.//a[@href]', $form)->item(0);
+        $this->assertNotNull($today);
+        $this->assertSame(route('health.reports'), $today->getAttribute('href'));
+
+        return [$form->getAttribute('action'), $option->getAttribute('value'), $today->getAttribute('href')];
+    }
+
+    private function useOpdReportDate(HealthVisit|HealthAppointment $row, string $day): void
+    {
+        // SQLite retains the Eloquent midnight suffix on DATE columns. Match the
+        // date-only storage of the deployed schema without widening report bounds.
+        $column = $row instanceof HealthVisit ? 'visit_date' : 'appointment_date';
+        $query = $row->getConnection()->table($row->getTable())
+            ->where('company_id', $row->company_id)->where('id', $row->getKey());
+        if ($row->getConnection()->getDriverName() === 'sqlite') {
+            $query->update([$column => $day]);
+        }
+        $this->assertSame($day, $query->value($column));
+    }
+
+    public function test_opd_report_keeps_an_unavailable_doctor_filter_until_explicitly_cleared(): void
+    {
+        \App\Services\HealthModuleService::forget((int) $this->company->id);
+        $foreign = Company::create([
+            'name' => 'Other OPD fixture', 'ntn' => 'OPD-TEST-2',
+            'product_type' => HealthPanel::PRODUCT_TYPE, 'status' => 'approved',
+            'company_status' => 'active', 'health_org_type' => 'clinic',
+            'health_modules' => json_encode(['opd']),
+        ]);
+        $outside = HealthDoctor::create([
+            'company_id' => $foreign->id, 'name' => 'ForeignDoctorMarker', 'is_active' => true,
+        ]);
+        // Nonempty foreign data makes a missing tenant predicate observable.
+        $otherPatient = HealthPatient::create([
+            'company_id' => $foreign->id, 'mrn' => 'MR000911',
+            'name' => 'ForeignPatientMarker', 'gender' => 'male', 'age_years' => 34,
+            'phone' => '03000000911', 'is_active' => true,
+        ]);
+        $otherAppointment = HealthAppointment::create([
+            'company_id' => $foreign->id, 'health_patient_id' => $otherPatient->id,
+            'health_doctor_id' => $outside->id, 'kind' => HealthAppointment::KIND_SCHEDULED,
+            'appointment_date' => '2026-01-01', 'appointment_time' => '10:00:00',
+            'token_no' => 1, 'status' => HealthAppointment::STATUS_IN_CONSULTATION,
+        ]);
+        HealthVisit::create([
+            'company_id' => $foreign->id, 'health_patient_id' => $otherPatient->id,
+            'health_doctor_id' => $outside->id, 'health_appointment_id' => $otherAppointment->id,
+            'visit_no' => 'V000911', 'visit_date' => '2026-01-01', 'visit_type' => 'new',
+            'status' => HealthVisit::STATUS_IN_CONSULTATION, 'fee_amount' => 0,
+            'concession_amount' => 0, 'net_fee' => 0, 'fee_status' => 'pending',
+        ]);
+        $foreignMiss = HealthAppointment::create([
+            'company_id' => $foreign->id, 'health_patient_id' => $otherPatient->id,
+            'health_doctor_id' => $outside->id, 'kind' => HealthAppointment::KIND_SCHEDULED,
+            'appointment_date' => '2026-01-02', 'appointment_time' => '10:00:00',
+            'token_no' => 2, 'status' => HealthAppointment::STATUS_NO_SHOW,
+            'no_show_at' => '2026-01-02 11:00:00',
+        ]);
+        $this->useOpdReportDate($foreignMiss, '2026-01-02');
+        $archived = HealthDoctor::create([
+            'company_id' => $this->company->id, 'name' => 'ArchivedWithoutHistoryMarker', 'is_active' => false,
+        ]);
+        $this->actingAs($this->owner, HealthPanel::GUARD);
+        $active = $this->get('/health/reports?doctor_id='.$this->doctor->id);
+        $this->opdFilterForm($active, (int) $this->doctor->id, $this->doctor->name);
+        $label = __('health.reports_doctor_unavailable');
+        $this->assertNotSame('health.reports_doctor_unavailable', $label);
+        $active->assertDontSee($label)->assertDontSee($outside->name)->assertDontSee($archived->name);
+
+        foreach ([0, (int) $archived->id, (int) $outside->id, (int) $outside->id + 10000] as $id) {
+            $first = $this->get('/health/reports?doctor_id='.$id);
+            [$action, $value] = $this->opdFilterForm($first, $id, $label);
+            $first->assertDontSee($outside->name)->assertDontSee($archived->name);
+            $applied = $this->get($action.'?'.http_build_query([
+                'from' => '2026-01-01', 'to' => '2026-01-02', 'doctor_id' => $value,
+            ]));
+            $this->opdFilterForm($applied, $id, $label);
+            $applied->assertDontSee($otherPatient->name)->assertDontSee($outside->name)->assertDontSee($archived->name)->assertViewHas('from', '2026-01-01')
+                ->assertViewHas('to', '2026-01-02')->assertViewHas('workload', fn ($rows) => $rows->isEmpty())
+                ->assertViewHas('noShows', fn ($rows) => $rows->isEmpty());
+        }
+        $clear = $this->get('/health/reports?doctor_id=');
+        $this->opdFilterForm($clear, null, __('health.all'));
+        $clear->assertDontSee($label)->assertDontSee($outside->name)->assertDontSee($archived->name);
+    }
+
+    public function test_opd_report_archived_history_stays_scoped_through_apply_all_and_today(): void
+    {
+        \App\Services\HealthModuleService::forget((int) $this->company->id);
+        $this->freezeTime();
+        \App\Services\HealthScopeService::forget((int) $this->doctorUser->id);
+        $today = now()->toDateString();
+        $past = now()->subDay()->toDateString();
+        [$patient, $visit] = $this->seedVisit();
+        $this->useOpdReportDate($visit, $today);
+        $this->useOpdReportDate($visit->appointment, $today);
+        $peer = HealthDoctor::create([
+            'company_id' => $this->company->id, 'name' => 'PeerDoctorMarker', 'is_active' => true,
+        ]);
+        $id = (int) $this->doctor->id;
+        foreach ([$id, (int) $peer->id] as $index => $doctorId) {
+            HealthAppointment::create([
+                'company_id' => $this->company->id, 'health_patient_id' => $patient->id,
+                'health_doctor_id' => $doctorId, 'kind' => HealthAppointment::KIND_SCHEDULED,
+                'appointment_date' => $past, 'appointment_time' => $index ? '11:00:00' : '10:00:00',
+                'token_no' => $index + 2, 'status' => HealthAppointment::STATUS_NO_SHOW,
+                'no_show_at' => now()->subDay(),
+            ]);
+        }
+        $this->doctor->update(['is_active' => false]);
+        $this->actingAs($this->doctorUser, HealthPanel::GUARD)->get('/health/reports')->assertForbidden();
+
+        // Fixture only. The default doctor lacks reports.view. Use the supported custom set in memory.
+        $reader = clone $this->doctorUser;
+        $reader->forceFill(['health_permissions' => json_encode(['dashboard.view', 'reports.view'])]);
+        $this->assertTrue(HealthAccessService::can($reader, 'reports.view', $this->company));
+        foreach ([$this->owner, $reader] as $user) {
+            $own = $user === $reader;
+            $this->actingAs($user, HealthPanel::GUARD);
+            $first = $this->get('/health/reports?doctor_id='.$id);
+            $label = __('health.reports_doctor_unavailable');
+            [$action, $value] = $this->opdFilterForm($first, $id, $label);
+            $first->assertViewHas('lockedToOwnDoctor', fn ($flag) => $flag === $own)
+                ->assertViewHas('noShows', fn ($rows) => $rows->isEmpty());
+            $range = ['from' => $past, 'to' => $today];
+            $applied = $this->get($action.'?'.http_build_query($range + ['doctor_id' => $value]));
+            [, , $reset] = $this->opdFilterForm($applied, $id, $label);
+            $applied->assertViewHas('from', $past)->assertViewHas('to', $today)
+                ->assertViewHas('lockedToOwnDoctor', fn ($flag) => $flag === $own)->assertSee($this->doctor->name);
+            $this->assertSame([$id], $applied->viewData('workload')->pluck('health_doctor_id')->map(fn ($v) => (int) $v)->all());
+            $this->assertSame(1, (int) $applied->viewData('workload')->first()->visits);
+            $this->assertSame([$id], $applied->viewData('noShows')->pluck('health_doctor_id')->map(fn ($v) => (int) $v)->all());
+
+            $clear = $this->get($action.'?'.http_build_query($range + ['doctor_id' => '']));
+            $this->opdFilterForm($clear, null, __('health.all'));
+            $clear->assertDontSee($label)->assertViewHas('from', $past)->assertViewHas('to', $today);
+            $this->assertEqualsCanonicalizing($own ? [$id] : [$id, $peer->id], $clear->viewData('noShows')->pluck('health_doctor_id')->all());
+            if ($own) {
+                $clear->assertDontSee($peer->name);
+                $blocked = $this->get($action.'?'.http_build_query($range + ['doctor_id' => $peer->id]));
+                $this->opdFilterForm($blocked, (int) $peer->id, $label);
+                $blocked->assertDontSee($peer->name)->assertViewHas('workload', fn ($rows) => $rows->isEmpty())
+                    ->assertViewHas('noShows', fn ($rows) => $rows->isEmpty());
+            }
+            $resetPage = $this->get($reset);
+            $this->opdFilterForm($resetPage, null, __('health.all'));
+            $this->assertSame([$id], $resetPage->viewData('workload')->pluck('health_doctor_id')->map(fn ($v) => (int) $v)->all());
+            $resetPage->assertViewHas('from', $today)->assertViewHas('to', $today)
+                ->assertViewHas('noShows', fn ($rows) => $rows->isEmpty())->assertDontSee($label);
+        }
+    }
+
     public function test_the_owner_can_walk_the_whole_module(): void
     {
         [$patient, $visit] = $this->seedVisit();

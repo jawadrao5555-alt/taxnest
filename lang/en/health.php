@@ -992,6 +992,7 @@ return [
     'route_other' => 'Other',
 
     // OPD reporting
+    'reports_doctor_unavailable' => 'Unavailable doctor',
     'reports_opd_title' => 'OPD reports',
     'reports_opd_subtitle' => 'Workload, consultations and collections — inside your own branch boundary.',
     'reports_opd_module_off' => 'The OPD module is switched off, so these figures cover only what was recorded before it was turned off.',

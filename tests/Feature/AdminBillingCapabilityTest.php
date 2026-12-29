@@ -246,6 +246,81 @@ class AdminBillingCapabilityTest extends TestCase
             ->assertDontSee('Save Override');
     }
 
+    public function test_settings_pos_entry_describes_existing_role_scope(): void
+    {
+        $ids = [$this->paid()->company_id, $this->paid()->company_id];
+        $this->assertNotEquals($ids[0], $ids[1]);
+
+        $check = function (string $role) use ($ids): void {
+            $manage = in_array($role, ['admin', 'super_admin'], true);
+            $owner = $role === 'super_admin';
+            $label = $manage ? 'Open Override Panel' : 'View POS Features';
+            foreach ($ids as $id) {
+                $company = '/admin/company/'.$id;
+                $path = route('admin.company.pos-features', ['company' => $id], false);
+                $this->assertSame($company.'/pos-features', $path);
+                $page = $this->get($company)->assertOk()->assertViewIs('admin.company-show')
+                    ->assertViewHas('canManageBilling', fn ($flag) => $flag === $manage)
+                    ->assertDontSeeText('switch industry preset')
+                    ->assertSeeText($manage ? 'Manage POS Features for this Company' : 'View POS Features for this Company')
+                    ->assertDontSeeText($manage ? 'View POS Features for this Company' : 'Manage POS Features for this Company');
+                // The extras badge has the same URL. Match the actual action by its own text.
+                $doc = new \DOMDocument();
+                $this->assertTrue($doc->loadHTML($page->getContent(), LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING));
+                $links = (new \DOMXPath($doc))->query(
+                    '//a[normalize-space(.)="Open Override Panel" or normalize-space(.)="View POS Features"]'
+                );
+                $this->assertSame(1, $links->length);
+                $link = $links->item(0);
+                $this->assertSame($label, trim($link->textContent));
+                $this->assertSame($path, $link->getAttribute('href'));
+                $panel = $this->get($link->getAttribute('href'))->assertOk()
+                    ->assertViewIs('admin.company-pos-features')
+                    ->assertViewHas('company', fn ($row) => (string) $row->id === (string) $id)
+                    ->assertViewHas('canManageBilling', fn ($flag) => $flag === $manage)
+                    ->assertViewHas('isSuperAdmin', fn ($flag) => $flag === $owner);
+                if ($manage) {
+                    $page->assertSeeText('Manage modules and UI density. Only super admins can change the industry preset.')
+                        ->assertDontSeeText('This panel is read-only for your account.');
+                    $panel->assertSee('action="'.$path.'"', false)->assertSee('Save Override')
+                        ->assertDontSeeText('POS feature configuration is read-only for this account.');
+                } else {
+                    $page->assertSeeText('Review the industry preset, modules and extras. This panel is read-only for your account.')
+                        ->assertDontSeeText('Manage modules and UI density.')
+                        ->assertDontSee('action="'.$company.'/change-plan"', false)
+                        ->assertDontSee('action="'.$company.'/update-limits"', false);
+                    $panel->assertSeeText('POS feature configuration is read-only for this account.')
+                        ->assertSeeText('Current module state')->assertDontSee('Save Override')
+                        ->assertDontSee('action="'.$path, false)
+                        ->assertDontSee('name="pos_ui_density"', false);
+                }
+                if ($owner) {
+                    $panel->assertSee('name="business_category"', false);
+                } else {
+                    $panel->assertDontSee('name="business_category"', false);
+                    if ($manage) {
+                        $panel->assertSeeText('Only a super admin can change the industry preset.');
+                    }
+                }
+            }
+        };
+
+        foreach (['viewer', 'support', 'unknown_role', 'admin'] as $role) {
+            $this->actingAs($this->admin($role), 'admin');
+            $check($role);
+        }
+
+        $actor = $this->admin('super_admin');
+        $this->actingAs($actor, 'admin');
+        $check('super_admin');
+        // Retain the cached owner object and session while the persisted role changes.
+        foreach (['admin', 'support'] as $downgrade) {
+            DB::table('admin_users')->where('id', $actor->id)->update(['role' => $downgrade]);
+            $check($downgrade);
+            $this->assertAuthenticatedAs($actor, 'admin');
+        }
+    }
+
     public function test_existing_admin_and_owner_billing_authority_is_preserved(): void
     {
         foreach (['admin', 'super_admin'] as $role) {

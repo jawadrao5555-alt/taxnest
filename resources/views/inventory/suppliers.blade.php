@@ -124,6 +124,7 @@
                 </div>
                 <form id="editSupplierForm" method="POST" class="p-6 space-y-4">
                     @csrf @method('PUT')
+                    <input type="hidden" name="original_is_active" id="es_original_active" value="">
                     <div class="grid grid-cols-2 gap-4">
                         <div class="col-span-2"><label class="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">Name *</label><input type="text" name="name" id="es_name" required class="w-full rounded-lg border-gray-300 dark:bg-gray-700 dark:border-gray-600 dark:text-gray-100 shadow-sm text-sm"></div>
                         <div><label class="block text-xs font-medium text-gray-600 dark:text-gray-400 mb-1">NTN</label><input type="text" name="ntn" id="es_ntn" class="w-full rounded-lg border-gray-300 dark:bg-gray-700 dark:border-gray-600 dark:text-gray-100 shadow-sm text-sm"></div>
@@ -162,7 +163,9 @@
             document.getElementById('es_contact').value = sup.contact_person || '';
             document.getElementById('es_address').value = sup.address || '';
             document.getElementById('es_notes').value = sup.notes || '';
-            document.getElementById('es_active').checked = sup.is_active !== false;
+            const active = document.getElementById('es_active');
+            active.checked = sup.is_active !== false;
+            document.getElementById('es_original_active').value = active.checked ? '1' : '0';
             document.getElementById('editSupplierModal').classList.remove('hidden');
         }
     </script>

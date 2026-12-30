@@ -120,7 +120,16 @@
                                     </td>
                                 </tr>
                             @empty
-                                <tr><td colspan="6" class="px-4 py-12 text-center text-gray-400">No FBR POS logs yet.</td></tr>
+                                <tr><td colspan="6" class="px-4 py-12 text-center text-gray-400">
+                                        @if($logs->total() > 0)
+                                            No logs on this page.
+                                            <a class="underline" href="{{ $logs->url(1) }}">Go to first page</a>
+                                        @elseif(request('status') || request('company_id'))
+                                            No logs match these filters.
+                                        @else
+                                            No FBR POS logs yet.
+                                        @endif
+                                    </td></tr>
                             @endforelse
                         </tbody>
                     </table>

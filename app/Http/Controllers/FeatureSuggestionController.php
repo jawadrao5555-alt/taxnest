@@ -416,6 +416,12 @@ class FeatureSuggestionController extends Controller
         \App\Models\AdminUser::requireReleaseAdministrator();
         $suggestion = FeatureSuggestion::findOrFail($id);
 
+        // Browser forms encode a textarea line break as CRLF.
+        $note = $request->input('admin_note');
+        if (is_string($note) && str_contains($note, "\r\n")) {
+            $request->merge(['admin_note' => str_replace("\r\n", "\n", $note)]);
+        }
+
         $request->validate([
             'status' => 'required|in:pending,planned,completed,rejected',
             'admin_note' => 'nullable|string|max:1000',

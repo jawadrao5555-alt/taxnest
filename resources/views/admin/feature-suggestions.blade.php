@@ -177,8 +177,13 @@
                                                     <option value="{{ $sv }}" {{ $sugg->status === $sv ? 'selected' : '' }}>{{ $sl }}</option>
                                                 @endforeach
                                             </select>
+                                            @if(strpbrk((string) $sugg->admin_note, "\r\n") !== false)
+                                            <textarea name="admin_note" maxlength="1000" rows="3" aria-label="Note to customer (optional)"
+                                                      class="rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-900 dark:text-white text-xs py-1.5 w-44">{{ $sugg->admin_note }}</textarea>
+                                            @else
                                             <input type="text" name="admin_note" maxlength="1000" value="{{ $sugg->admin_note }}" placeholder="Note to customer (optional)"
                                                    class="rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-900 dark:text-white text-xs py-1.5 w-44">
+                                            @endif
                                             <button type="submit" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-emerald-600 text-white hover:bg-emerald-700">Save</button>
                                         </form>
                                         <form method="POST" action="/admin/feature-suggestions/{{ $sugg->id }}/delete" class="mt-1.5" onsubmit="return confirm('Delete this suggestion permanently?')">

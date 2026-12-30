@@ -81,7 +81,7 @@
                                             @if($canManageRelease)
                                             {{-- Edit remains visible for review after a response. --}}
                                             @php
-                                                $surveyPublication = ['starts_at'=>$sv->starts_at?->copy()->setTimezone('Asia/Karachi')->format('Y-m-d\TH:i'),'expires_at'=>$sv->expires_at?->copy()->setTimezone('Asia/Karachi')->format('Y-m-d\TH:i'),'response_policy'=>$sv->response_policy ?? 'user','targeting'=>$sv->targeting ?? []];
+                                                $surveyPublication = ['starts_at'=>$sv->starts_at?->copy()->setTimezone('Asia/Karachi')->format('Y-m-d\TH:i:s'),'expires_at'=>$sv->expires_at?->copy()->setTimezone('Asia/Karachi')->format('Y-m-d\TH:i:s'),'response_policy'=>$sv->response_policy ?? 'user','targeting'=>$sv->targeting ?? []];
                                                 @endphp
                                                 <button type="button"
                                                 onclick='openEditModal(
@@ -308,8 +308,8 @@
                 </div>
 
 <div class="grid sm:grid-cols-2 gap-3">
-<label>Start (Pakistan time)<input type="datetime-local" name="starts_at" class="block w-full rounded-lg border" /></label>
-<label>End (blank: three days)<input type="datetime-local" name="expires_at" class="block w-full rounded-lg border" /></label>
+<label>Start (Pakistan time)<input type="datetime-local" step="1" name="starts_at" class="block w-full rounded-lg border" /></label>
+<label>End (blank: three days)<input type="datetime-local" step="1" name="expires_at" class="block w-full rounded-lg border" /></label>
 <label>Responses<select name="response_policy" class="block w-full rounded-lg border"><option value="user">One per user</option><option value="company">One per company</option></select></label>
 <label>Company IDs (blank: all)<input name="target_companies" class="block w-full rounded-lg border" placeholder="12, 34" /></label>
 <label>User IDs (blank: all eligible)<input name="target_users" class="block w-full rounded-lg border" /></label>

@@ -104,8 +104,8 @@ const LOCKS = [
     // 1.13.62: build-only plist 5.0.1 and xmldom 0.9.12 replace plist 3 and its base64-js edge.
     packages: 284,
     resolved: 283,
-    // 1.13.71 changes root release identity only. All 283 dependency records unchanged.
-    graph: 'c7bef6b2ad31bf6ff94e5b2c242e38c05e4b06a8d371a2d9c69f40b09516c1d1',
+    // 1.13.72 updates build-only minimatch and tar facades, upstream pins and two matcher dependencies.
+    graph: 'c719840cfe342f6729c3efdf5365ae7faf7f22db812807f3b3f3a49cf3fe753a',
   },
   {
     lock: 'tools/video-pipeline/package-lock.json',
@@ -142,9 +142,9 @@ const FORK_FILES = {
   "package.json": "41ae524edddcd03b8289de9cfb73051115fc6830cb1042c69ee7e204caf9e542"
 };
 const MINIMATCH_FILES = {
-  "PATCH.md": "3314cd00ffd6bc832f0d2e10dac9ba2aeaab714c71b35fdfd3e8b641cfef8c12",
+  "PATCH.md": "5cc9ba124f85a94aaf82ca5461678f1a911b34ab414fa48c385b171f52ce45e6",
   "index.cjs": "be7f390d0dc24f63701967225c9ac87d025882ea7dc07750f1f34547fab58545",
-  "package.json": "72dfa69b8f55c6e6a303624d930d878fb7ad3abfc3e0702d79fc92acfb8dc6dd"
+  "package.json": "a44cd80c1a8f3d88930a447bc27c91a44ba2f04e4af6ee4601987c5ab2e14cd6"
 };
 const GLOB_FILES = {
   "index.cjs": "c1a6930e4a809c8e538f87f2a4579bf93db564f5b3629c84cb78ec51bbd27081",
@@ -152,12 +152,12 @@ const GLOB_FILES = {
 };
 const TAR_FILES = {
   "index.cjs": "3c0a5bc20123c5828553fbaf3647964c816df483d8d33235781b6b37edec831b",
-  "package.json": "c8bb142501dfe00ec25a6d4f3a96d3dfda470504eaebb4caae0183741f654300"
+  "package.json": "0d8d2449daac3925346e5de34b2f189784596d7fbb6f479c9911a6988066ab5f"
 };
 function reviewedFork(lockPath, entryPath, pkg) {
   if (lockPath === 'pra-agent/package-lock.json' && entryPath === 'node_modules/minimatch') {
     return pkg.resolved === 'file:vendor/minimatch-compat' &&
-      pkg.name === '@taxnest/minimatch-compat' && pkg.version === '11.0.10-taxnest.1';
+      pkg.name === '@taxnest/minimatch-compat' && pkg.version === '11.0.25-taxnest.1';
   }
   if (lockPath === 'pra-agent/package-lock.json' && entryPath === 'node_modules/glob') {
     return pkg.resolved === 'file:vendor/glob-compat' &&
@@ -165,7 +165,7 @@ function reviewedFork(lockPath, entryPath, pkg) {
   }
   if (lockPath === 'pra-agent/package-lock.json' && entryPath === 'node_modules/tar') {
     return pkg.resolved === 'file:vendor/tar-compat' &&
-      pkg.name === '@taxnest/tar-compat' && pkg.version === '8.0.5-taxnest.1';
+      pkg.name === '@taxnest/tar-compat' && pkg.version === '8.2.3-taxnest.1';
   }
 
   const expected = lockPath === 'package-lock.json'

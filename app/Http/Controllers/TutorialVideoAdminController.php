@@ -87,7 +87,7 @@ class TutorialVideoAdminController extends Controller
         $video = TutorialVideo::findOrFail($id);
         $data = $request->validate([
             'required_feature' => 'nullable|string',
-            'audience_family' => 'nullable|in:all,food_service,goods_retail,pharmacy,services',
+            'audience_family' => ['nullable', 'string', \Illuminate\Validation\Rule::in(\App\Services\PosCategoryProfiles::AUDIENCE_FAMILIES)],
         ]);
         $gate = (string) ($data['required_feature'] ?? '');
 
@@ -115,7 +115,7 @@ class TutorialVideoAdminController extends Controller
         $video = TutorialVideo::findOrFail($id);
         $data = $request->validate([
             'min_role' => 'required|string',
-            'audience_family' => 'nullable|in:all,food_service,goods_retail,pharmacy,services',
+            'audience_family' => ['nullable', 'string', \Illuminate\Validation\Rule::in(\App\Services\PosCategoryProfiles::AUDIENCE_FAMILIES)],
         ]);
         $role = (string) $data['min_role'];
 

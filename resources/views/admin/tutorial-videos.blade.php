@@ -83,13 +83,14 @@
                         </td>
                         <td class="px-4 py-3 text-gray-600 dark:text-gray-300 whitespace-nowrap">{{ \App\Models\TutorialVideo::CATEGORIES[$v->category] ?? ucfirst((string) $v->category) }}</td>
                         <td class="px-4 py-3">
+                            @php($displayGate = $v->required_feature === 'restaurant_enabled' ? 'restaurant' : $v->required_feature)
                             @if($canManageRelease)
                             <form method="POST" action="/admin/tutorial-videos/{{ $v->id }}/gate" class="flex items-center gap-1.5">
                                 @csrf
                                 <select name="required_feature" class="text-xs rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200 py-1.5 pr-7">
                                     <option value="">Everyone (core)</option>
                                     @foreach($gateOptions as $key => $label)
-                                    <option value="{{ $key }}" {{ $v->required_feature === $key ? 'selected' : '' }}>{{ $label }}</option>
+                                    <option value="{{ $key }}" {{ $displayGate === $key ? 'selected' : '' }}>{{ $label }}</option>
                                     @endforeach
                                 </select>
                                 <select name="audience_family" aria-label="Audience family" class="text-xs rounded-lg border-gray-300 dark:border-gray-600 dark:bg-gray-700 dark:text-gray-200 py-1.5 pr-7">
@@ -100,7 +101,7 @@
                                 <button type="submit" class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-200">Set</button>
                             </form>
                             @else
-                                <span class="text-xs text-gray-600 dark:text-gray-300">{{ $gateOptions[$v->required_feature] ?? 'Everyone (core)' }} · {{ $audienceOptions[$v->audience_family] ?? $audienceOptions['all'] }}</span>
+                                <span class="text-xs text-gray-600 dark:text-gray-300">{{ $gateOptions[$displayGate] ?? 'Everyone (core)' }} · {{ $audienceOptions[$v->audience_family] ?? $audienceOptions['all'] }}</span>
                             @endif
                         </td>
                         <td class="px-4 py-3">

@@ -165,6 +165,9 @@ for (const path of ['layouts/pos-app', 'layouts/fbr-pos-app', 'partials/di-updat
     test(path + ': four reads in arbitrary order, duplicate and zero', () => {
         const source = fs.readFileSync(new URL('../../resources/views/' + path + '.blade.php', import.meta.url), 'utf8');
         assert.match(source, /partials.whats-new-indicator/);
+        const bell = source.slice(source.indexOf('data-notice-bell'));
+        assert.ok(bell.indexOf('data-notice-menu') > 0);
+        assert.ok(bell.indexOf('data-notice-menu') < bell.indexOf('partials.whats-new-indicator'));
         const listButton = source.split('data-tn-topnav-control="notification"')[1].split('</button>')[0];
         assert.match(listButton, /bellOpen = !bellOpen/);
         assert.match(listButton, /x-show="unseen > 0" x-cloak x-text="unseen"/);

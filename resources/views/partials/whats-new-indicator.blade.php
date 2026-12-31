@@ -23,7 +23,7 @@
         [data-notice-bell] > [data-tn-topnav-control="notification"] { padding-inline: 2px; }
     }
 </style>
-<div data-notice-indicator x-show="unseen > 0" x-cloak
+<span data-notice-indicator x-show="unseen > 0" x-cloak
      x-data="{ previewId: null,
          get headline() {
              const id = this.previewId || this.unreadIds[0];
@@ -35,7 +35,7 @@
      x-effect="if (previewId && !unreadIds.includes(previewId)) previewId = null"
      class="inline-flex items-center rounded-lg text-xs font-bold leading-tight max-w-44"
      :style="{ backgroundColor: previewId ? '#fff1b5' : '#ffda73', boxShadow: previewId ? 'inset 0 0 0 2px #ed9400' : 'none' }"
-     style="color:#291800">
+     style="color:#291800;order:-1">
     <button type="button" class="min-w-0 px-2 py-1"
             data-notice-refresh="{{ route($historyRoute, ['bell' => 'live'], false) }}"
             data-context="{{ implode(':', [$panel, $noticeUser->id, $noticeCompany->id, (int) $writable]) }}"
@@ -50,5 +50,5 @@
     </button>
     <button type="button" x-show="previewId" x-cloak @click="previewId = null"
             class="shrink-0 px-2 py-1 text-lg" aria-label="{{ $dismiss }}">×</button>
-</div>
+</span>
 <script src="{{ asset('js/whats-new-refresh.js?v=2') }}" defer></script>

@@ -85,13 +85,13 @@ const LOCKS = [
     lock: 'package-lock.json',
     packages: 243,
     resolved: 236,
-    graph: '924b5c079b12019c7ea0c8f0a2536daba2837ad69bf79cd993806b34b8a913f2',
+    graph: '5c54226d6c74d25a10cb92b8054e96a143044493526da852a59c7d6f389242c3',
   },
   {
     lock: 'agent-realtime-gateway/package-lock.json',
     packages: 2,
     resolved: 1,
-    graph: '2f4ce6b438c9985a49dd42d10c20c50dac76fc5e9aab0f5262f47e73f05fabb7',
+    graph: 'a822a65d8f0bdbc55c8ae7dfeb4954397a02b05adf702fcb8f5b487653c12ae1',
   },
   {
     lock: 'artifacts/mockup-sandbox/package-lock.json',
@@ -104,8 +104,9 @@ const LOCKS = [
     // 1.13.62: build-only plist 5.0.1 and xmldom 0.9.12 replace plist 3 and its base64-js edge.
     packages: 284,
     resolved: 283,
+    // 1.13.73 updates ws, js-yaml, glob and its required minimatch and path-scurry pins.
     // 1.13.72 updates build-only minimatch and tar facades, upstream pins and two matcher dependencies.
-    graph: 'c719840cfe342f6729c3efdf5365ae7faf7f22db812807f3b3f3a49cf3fe753a',
+    graph: '6a1e9144465b1a6a29c54ba6d705fba3a80b704c2fef9b040d0ab2f2c594374b',
   },
   {
     lock: 'tools/video-pipeline/package-lock.json',
@@ -142,13 +143,13 @@ const FORK_FILES = {
   "package.json": "41ae524edddcd03b8289de9cfb73051115fc6830cb1042c69ee7e204caf9e542"
 };
 const MINIMATCH_FILES = {
-  "PATCH.md": "5cc9ba124f85a94aaf82ca5461678f1a911b34ab414fa48c385b171f52ce45e6",
+  "PATCH.md": "9294085245c89999340b71a79ff9500e20e6224278cb1c4ad3910be7e184961a",
   "index.cjs": "be7f390d0dc24f63701967225c9ac87d025882ea7dc07750f1f34547fab58545",
-  "package.json": "a44cd80c1a8f3d88930a447bc27c91a44ba2f04e4af6ee4601987c5ab2e14cd6"
+  "package.json": "4894bcad22c6f4c8d262820cc6a48da11a06a47ddf16dce60acd73f5d363c7f2"
 };
 const GLOB_FILES = {
   "index.cjs": "c1a6930e4a809c8e538f87f2a4579bf93db564f5b3629c84cb78ec51bbd27081",
-  "package.json": "e4cd4cfc50ef1d5012ee15569fb741a05c266facdeaa377fdf515303e52b5722"
+  "package.json": "bfc9848e08c7f34d9003fc4ab8b7d27de5674fe81c9c6f37afaeff12ba6cda33"
 };
 const TAR_FILES = {
   "index.cjs": "3c0a5bc20123c5828553fbaf3647964c816df483d8d33235781b6b37edec831b",
@@ -157,11 +158,11 @@ const TAR_FILES = {
 function reviewedFork(lockPath, entryPath, pkg) {
   if (lockPath === 'pra-agent/package-lock.json' && entryPath === 'node_modules/minimatch') {
     return pkg.resolved === 'file:vendor/minimatch-compat' &&
-      pkg.name === '@taxnest/minimatch-compat' && pkg.version === '11.0.25-taxnest.1';
+      pkg.name === '@taxnest/minimatch-compat' && pkg.version === '11.0.26-taxnest.1';
   }
   if (lockPath === 'pra-agent/package-lock.json' && entryPath === 'node_modules/glob') {
     return pkg.resolved === 'file:vendor/glob-compat' &&
-      pkg.name === '@taxnest/glob-compat' && pkg.version === '15.0.0-taxnest.1';
+      pkg.name === '@taxnest/glob-compat' && pkg.version === '15.0.14-taxnest.1';
   }
   if (lockPath === 'pra-agent/package-lock.json' && entryPath === 'node_modules/tar') {
     return pkg.resolved === 'file:vendor/tar-compat' &&

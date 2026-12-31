@@ -766,8 +766,13 @@
     @php
         // Eager-load the plan: live runs with lazy loading disabled, so the
         // package name below would throw on a bare relation access.
-        $activeSub = \App\Models\Subscription::where('company_id', $company->id)->with('pricingPlan')->orderByDesc('id')->first();
-        $overrideActive = $activeSub && method_exists($activeSub, 'hasActiveOverride') && $activeSub->hasActiveOverride();
+        $latestSub = \App\Models\Subscription::where('company_id', $company->id)->with('pricingPlan')->orderByDesc('id')->first();
+        // Grant display must follow hasAccess. The existing removal handler instead
+        // selects the newest row regardless of status, so never offer a mismatched action.
+        $activeSub = $latestSub?->active ? $latestSub : \App\Models\Subscription::where('company_id', $company->id)
+            ->where('active', true)->with('pricingPlan')->orderByDesc('id')->first();
+        $overrideActive = $activeSub?->hasActiveOverride();
+        $grantSub = $activeSub ?? $latestSub;
     @endphp
     <div class="bg-gray-900 border border-gray-800 rounded-2xl p-6 mt-6" x-data="{ open: null }">
         <div class="flex items-center justify-between mb-4">
@@ -777,7 +782,7 @@
             </div>
             @if($overrideActive)
                 <span class="px-3 py-1 rounded-full text-xs font-semibold bg-emerald-600/20 text-emerald-400 border border-emerald-700">
-                    Active: {{ $activeSub->overrideLabel() }}
+                    Active: {{ $activeSub->overrideLabel() }} · Subscription #{{ $activeSub->id }}
                 </span>
             @else
                 <span class="px-3 py-1 rounded-full text-xs font-semibold bg-gray-800 text-gray-400 border border-gray-700">No Override</span>
@@ -794,32 +799,29 @@
         @endif
 
         @if($canManageBilling)
-        @php
-            // Match the row used by hasAccess even when a newer inactive row exists.
-            $reviewSub = $activeSub?->active ? $activeSub : \App\Models\Subscription::where('company_id', $company->id)
-                ->where('active', true)->orderByDesc('id')->first();
-        @endphp
-        @if($reviewSub?->needsTemporaryDateReview())
+        @if($activeSub?->needsTemporaryDateReview())
             <form method="POST" action="{{ route('saas.admin.companies.override.temporary', $company->id) }}" class="mb-4">
                 @csrf
-                <input type="hidden" name="review_token" value="{{ $reviewSub->temporaryReviewToken(auth('admin')->id()) }}">
-                <input type="hidden" name="confirmed_last_day" value="{{ $reviewSub->override_until->toDateString() }}">
-                <p>Current cutoff: {{ $reviewSub->override_until->toDateTimeString() }} PKT.
+                <input type="hidden" name="review_token" value="{{ $activeSub->temporaryReviewToken(auth('admin')->id()) }}">
+                <input type="hidden" name="confirmed_last_day" value="{{ $activeSub->override_until->toDateString() }}">
+                <p>Current cutoff: {{ $activeSub->override_until->toDateTimeString() }} PKT.
                     If this was an exact time or you are unsure, leave it unchanged.</p>
                 <label><input type="checkbox" name="verified_date_only" value="1" required>
-                    I verified the original instruction was for the full day of {{ $reviewSub->override_until->toDateString() }}, not an exact time.
+                    I verified the original instruction was for the full day of {{ $activeSub->override_until->toDateString() }}, not an exact time.
                 </label>
-                <button type="submit" class="text-blue-400">Confirm access through {{ $reviewSub->override_until->toDateString() }} PKT</button>
+                <button type="submit" class="text-blue-400">Confirm access through {{ $activeSub->override_until->toDateString() }} PKT</button>
             </form>
         @endif
         <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
             <button type="button" @click="open = open === 'lifetime' ? null : 'lifetime'" class="px-3 py-2 bg-emerald-600/20 hover:bg-emerald-600/40 text-emerald-400 text-xs font-semibold rounded-lg border border-emerald-800 transition">Grant Lifetime</button>
             <button type="button" @click="open = open === 'temporary' ? null : 'temporary'" class="px-3 py-2 bg-blue-600/20 hover:bg-blue-600/40 text-blue-400 text-xs font-semibold rounded-lg border border-blue-800 transition">Grant Temporary</button>
-            @if($overrideActive)
+            @if($overrideActive && $activeSub->is($latestSub))
             <form method="POST" action="{{ route('saas.admin.companies.override.remove', $company->id) }}" onsubmit="return confirm('Remove the active override?');">
                 @csrf @method('DELETE')
                 <button type="submit" class="w-full px-3 py-2 bg-red-600/20 hover:bg-red-600/40 text-red-400 text-xs font-semibold rounded-lg border border-red-800 transition">Remove Override</button>
             </form>
+            @elseif($overrideActive)
+                <p>Remove unavailable: a newer inactive subscription would be targeted. Contact billing support.</p>
             @endif
         </div>
 
@@ -845,13 +847,13 @@
                 <label class="text-xs text-gray-400 block">
                     Package
                     <span class="text-gray-600">— currently
-                        {{ $activeSub?->entitlementPlan()?->name ?? 'none' }}</span>
+                        {{ $grantSub?->entitlementPlan()?->name ?? 'none' }}</span>
                 </label>
                 <select name="pricing_plan_id" class="w-full bg-gray-900 border border-gray-700 rounded-lg text-white text-sm px-3 py-2">
-                    <option value="">Keep current package{{ $activeSub?->entitlementPlan()?->name ? ' (' . $activeSub->entitlementPlan()->name . ')' : ' (none)' }}</option>
+                    <option value="">Keep current package{{ $grantSub?->entitlementPlan()?->name ? ' (' . $grantSub->entitlementPlan()->name . ')' : ' (none)' }}</option>
                     @foreach(($grantPlans ?? collect()) as $gp)
                         {{-- live PDO hands ints back as strings — compare as ints --}}
-                        <option value="{{ $gp->id }}" @selected((int) ($activeSub?->pricing_plan_id ?? 0) === (int) $gp->id)>
+                        <option value="{{ $gp->id }}" @selected((int) ($grantSub?->pricing_plan_id ?? 0) === (int) $gp->id)>
                             {{ $gp->name }} — PKR {{ number_format((float) $gp->price) }}
                         </option>
                     @endforeach

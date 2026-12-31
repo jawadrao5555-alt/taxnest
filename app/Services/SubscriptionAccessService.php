@@ -105,6 +105,7 @@ class SubscriptionAccessService
         if (in_array($type, ['temporary', 'grace'], true)) {
             $until = $subscription->override_until ? Carbon::parse($subscription->override_until) : null;
             if ($until && $until->isFuture()) {
+                $until = $subscription->overrideDisplayDate();
                 // Optional invoice allowance on temporary grants: only bills created
                 // AFTER the grant count, so old history never eats the allowance.
                 if ($subscription->free_invoice_limit !== null) {
@@ -309,6 +310,7 @@ class SubscriptionAccessService
 
         // Calendar-day diff (same formula as paidEndingReminder):
         // expiring later TODAY = 0 days left → banner says "ends today".
+        $until = $subscription->overrideDisplayDate();
         $daysLeft = (int) now()->startOfDay()->diffInDays($until->copy()->startOfDay());
 
         $invoicesLeft = null;
@@ -421,7 +423,11 @@ class SubscriptionAccessService
         // demote a company whose paid plan lapses later. hasAccess() already
         // treats an expired temporary/grace grant identically to 'none', so this
         // clears no access that still mattered.
-        $expired()->update(['override_type' => 'none', 'override_until' => null, 'override_granted_at' => null, 'free_invoice_limit' => null]);
+        $clear = ['override_type' => 'none', 'override_until' => null, 'override_granted_at' => null, 'free_invoice_limit' => null];
+        if (\Illuminate\Support\Facades\Schema::hasColumn('subscriptions', 'temporary_grant_basis')) {
+            $clear['temporary_grant_basis'] = null;
+        }
+        $expired()->update($clear);
 
         return $flipped;
     }

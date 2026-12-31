@@ -22,6 +22,47 @@ class AdminCompanyAccountOverviewTest extends TestCase
         return [$admin,$company,$sub];
     }
 
+    public function test_temporary_confirmation_and_badge_follow_the_active_row_behind_newer_inactive_history(): void
+    {
+        $this->travelTo(now()->parse('2027-01-30 10:00:00'));
+        [$admin, $company, $active] = $this->fixture();
+        $active->update([
+            'override_type' => 'temporary', 'override_by' => $admin->id,
+            'override_granted_at' => now()->subDay(), 'override_until' => '2027-01-31 00:00:00',
+            'override_reason' => 'Verified original date instruction',
+        ]);
+        $newer = Subscription::create([
+            'company_id' => $company->id, 'pricing_plan_id' => $active->pricing_plan_id,
+            'billing_cycle' => 'annual', 'start_date' => '2026-01-01', 'end_date' => '2026-12-31',
+            'final_price' => 0, 'active' => false, 'override_type' => 'none',
+            'override_reason' => 'Inactive history reason',
+        ]);
+        $before = $newer->fresh()->getAttributes();
+        $this->actingAs($admin, 'admin');
+        $url = '/admin/companies/'.$company->id;
+        $read = function () use ($url, $company, $active) {
+            $access = \App\Services\SubscriptionAccessService::hasAccess($company->fresh());
+            $this->assertTrue($access['allowed']);
+            $this->assertSame('temporary', $access['override']);
+            $this->assertStringContainsString('2027-01-31', $access['reason']);
+            return $this->get($url)->assertOk()
+                ->assertSee('Active: Temporary Access until 2027-01-31 · Subscription #'.$active->id)
+                ->assertSee('Verified original date instruction')->assertDontSee('Inactive history reason')
+                ->assertDontSee('No Override')->assertSee('Remove unavailable')
+                ->assertDontSee('action="'.route('saas.admin.companies.override.remove', $company->id).'"', false);
+        };
+        $html = $read()->assertSee('Current cutoff: 2027-01-31 00:00:00 PKT')->getContent();
+        $this->assertSame(1, preg_match('/name="review_token" value="([a-f0-9]{64})"/', $html, $match));
+        $this->assertSame($active->fresh()->temporaryReviewToken($admin->id), $match[1]);
+        $this->from($url)->post($url.'/override/temporary', [
+            'review_token' => $match[1], 'confirmed_last_day' => '2027-01-31', 'verified_date_only' => '1',
+        ])->assertRedirect($url)->assertSessionHas('success');
+        $this->travelTo(now()->parse('2027-01-31 23:59:59'));
+        $read()->assertDontSee('name="review_token"', false);
+        $this->assertSame('2027-02-01 00:00:00', $active->fresh()->override_until->toDateTimeString());
+        $this->assertSame($before, $newer->fresh()->getAttributes());
+    }
+
     public function test_package_receipt_proof_numbers_are_separate_from_the_company_queue_link(): void
     {
         [$admin, $company, $sub] = $this->fixture();

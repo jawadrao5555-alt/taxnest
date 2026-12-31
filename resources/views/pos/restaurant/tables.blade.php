@@ -94,30 +94,82 @@
         }
     }
 
-    // Recovery poller — only active when servedFromCache is true (i.e. the
-    // device is online but the SERVER was unreachable at navigate time).
-    // In that scenario navigator.onLine stays true throughout, so the 'online'
-    // event never fires and the page would never auto-reload without this.
-    // Every 10 s we probe the lightweight table-status API; on a 200 response
-    // we reload so the user gets a fresh snapshot. The interval is cleared as
-    // soon as the first success lands (or the page goes offline — re-entry
-    // is harmless but pointless while the NIC is down).
+    // Only a pre-bootstrap maintenance response proves tableStatus did not
+    // run. Never replay a generic error, a bad body or an access failure.
     var recoveryTimer = null;
-    function startRecoveryPoller() {
-        if (recoveryTimer) return; // already running
-        recoveryTimer = setInterval(function () {
-            if (!navigator.onLine) return; // NIC offline — wait for 'online' event instead
-            fetch('{{ route("pos.restaurant.table-status") }}', { method: 'GET', cache: 'no-store' })
-                .then(function (res) {
-                    if (res.ok) {
-                        clearInterval(recoveryTimer);
-                        recoveryTimer = null;
-                        location.reload();
-                    }
-                })
-                .catch(function () { /* server still unreachable — keep polling */ });
-        }, 10000);
+    var checking = false;
+    var navigating = false;
+    function stopPolling() {
+        clearInterval(recoveryTimer);
+        recoveryTimer = null;
     }
+    function startRecoveryPoller() {
+        if (!recoveryTimer && !checking && !navigating) {
+            recoveryTimer = setInterval(function () {
+                if (navigator.onLine) refreshTables(true);
+            }, 10000);
+        }
+    }
+    function notice(message) {
+        var el = document.getElementById('tn-table-status');
+        el.textContent = message;
+        el.hidden = false;
+        document.querySelectorAll('[data-table-selection]').forEach(function (link) {
+            link.removeAttribute('href');
+            link.setAttribute('aria-disabled', 'true');
+        });
+    }
+    async function refreshTables(background) {
+        if (checking || navigating || !navigator.onLine) return;
+        checking = true;
+        stopPolling();
+        var failure = 'Tables could not be refreshed. Try Refresh again.';
+        try {
+            notice('Checking current tables…');
+            for (var attempt = 0; attempt < 3; attempt++) {
+                var timeout = new AbortController();
+                var timer = setTimeout(function () { timeout.abort(); }, 6000);
+                var response, rows;
+                try {
+                    response = await fetch('{{ route("pos.restaurant.table-status") }}', {
+                        method: 'GET', cache: 'no-store', headers: {Accept: 'application/json'}, signal: timeout.signal
+                    });
+                    if (response.redirected || [401, 403, 419].includes(response.status)) {
+                        notice('Check your sign-in and table access before continuing.');
+                        return;
+                    }
+                    if (!/^application\/json(?:;|$)/i.test(response.headers.get('Content-Type') || '')) break;
+                    rows = await response.json();
+                } finally {
+                    clearTimeout(timer);
+                }
+                if (response.status === 200 && Array.isArray(rows)
+                    && rows.every(function (row) { return row && Number(row.id) > 0 && typeof row.status === 'string'; })) {
+                    navigating = true;
+                    location.reload(); // Standalone, read-only tables directory only.
+                    return;
+                }
+                if (response.status !== 503 || !rows || rows.error !== 'deploy_maintenance' || rows.success !== false) break;
+                failure = 'Update still in progress. Try Refresh again shortly.';
+                if (attempt < 2) {
+                    notice('System updating. Retrying tables in 4 seconds…');
+                    await new Promise(function (resolve) { setTimeout(resolve, 4000); });
+                    if (!navigator.onLine) break;
+                }
+            }
+        } catch (error) {
+            // Preserve the existing cached-page connectivity probe only when
+            // the network is unavailable. Never poll on denial or invalid JSON.
+            if (background && servedFromCache && !response && attempt === 0) {
+                checking = false;
+                startRecoveryPoller();
+            }
+        } finally {
+            checking = false;
+        }
+        notice(failure);
+    }
+    window.tnRefreshTables = function () { return refreshTables(false); };
 
     // Two-step serve-mode check — handles "server down, navigator.onLine still true":
     // Step 1: ask the SW "what is my client ID?" via MessageChannel echo.
@@ -158,12 +210,7 @@
     sync();           // immediate decision based on navigator.onLine
     checkServeMode(); // async, client-scoped correction via SW MessageChannel
     window.addEventListener('offline', sync);
-    // Back online (NIC-level) → reload immediately; also clears the recovery poller
-    // (it would fire soon anyway, but this is faster and avoids a wasted fetch).
-    window.addEventListener('online', function () {
-        if (recoveryTimer) { clearInterval(recoveryTimer); recoveryTimer = null; }
-        location.reload();
-    });
+    window.addEventListener('online', function () { refreshTables(true); });
 })();
 </script>
 <script>
@@ -218,6 +265,7 @@
             <button @click="refreshStatus()" class="px-4 py-2 text-sm rounded-lg bg-purple-600 text-white hover:bg-purple-700 font-medium">{{ __('pos.refresh_btn') }}</button>
         </x-slot:actions>
     </x-pos.report-header>
+    <p hidden role="status" id="tn-table-status" class="my-3 font-semibold text-amber-700 dark:text-amber-300"></p>
 
     {{-- ZFC (11 Aug 2026): dashboard ka "Open orders" tile is page par lata hai,
          lekin bina-table held orders (misal: held delivery) yahan dikhte hi nahi
@@ -238,7 +286,7 @@
             {{-- Task 502 (11 Aug 2026): card click par WOHI order sale screen mein
                  recall ho — ?recall_order= sale screen boot par isi order ko cart
                  mein load karta hai (table_id sirf fallback context ke liye). --}}
-            <a href="{{ route('pos.invoice.create', array_merge(['recall_order' => $oo->id], $oo->table_id ? ['table_id' => $oo->table_id] : [])) }}"
+            <a data-table-selection href="{{ route('pos.invoice.create', array_merge(['recall_order' => $oo->id], $oo->table_id ? ['table_id' => $oo->table_id] : [])) }}"
                class="block bg-white dark:bg-gray-800 rounded-lg border border-amber-200 dark:border-amber-700 p-3 hover:shadow-lg transition">
                 <div class="flex items-center justify-between gap-2">
                     <div class="flex items-center gap-2 min-w-0">
@@ -275,7 +323,7 @@
         <h2 class="text-lg font-semibold text-gray-900 dark:text-white mb-3">{{ $floor->name }}</h2>
         <div class="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-4">
             @foreach($floor->tables as $table)
-            <a href="{{ route('pos.invoice.create', ['table_id' => $table->id]) }}" class="block bg-white dark:bg-gray-800 rounded-xl border-2 p-4 text-center transition-all hover:shadow-lg {{ $table->status === 'available' ? 'border-green-300 dark:border-green-700 hover:border-green-500' : ($table->status === 'occupied' ? 'border-red-300 dark:border-red-700 hover:border-red-500' : 'border-amber-300 dark:border-amber-700 hover:border-amber-500') }}">
+            <a data-table-selection href="{{ route('pos.invoice.create', ['table_id' => $table->id]) }}" class="block bg-white dark:bg-gray-800 rounded-xl border-2 p-4 text-center transition-all hover:shadow-lg {{ $table->status === 'available' ? 'border-green-300 dark:border-green-700 hover:border-green-500' : ($table->status === 'occupied' ? 'border-red-300 dark:border-red-700 hover:border-red-500' : 'border-amber-300 dark:border-amber-700 hover:border-amber-500') }}">
                 @php
                     $tblColor = $table->status === 'available' ? 'text-green-500 dark:text-green-400' : ($table->status === 'occupied' ? 'text-red-500 dark:text-red-400' : 'text-amber-500 dark:text-amber-400');
                 @endphp
@@ -328,12 +376,7 @@
 <script>
 function tableView() {
     return {
-        async refreshStatus() {
-            try {
-                const res = await fetch('{{ route("pos.restaurant.table-status") }}');
-                if (res.ok) location.reload();
-            } catch (e) {}
-        },
+        refreshStatus() { return window.tnRefreshTables(); },
     };
 }
 

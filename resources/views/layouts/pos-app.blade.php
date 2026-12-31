@@ -836,10 +836,7 @@
                         {{-- What's New bell — opening history does NOT mark anything seen. --}}
                         <div class="relative flex items-center" data-notice-bell
                              @notice-snapshot="unreadIds = $event.detail; unseen = unreadIds.length"
-                             x-data="{ bellOpen: false, get noticeTitle() {
-                                 const row = this.$root.querySelector('[data-notice-id=&quot;' + this.unreadIds[0] + '&quot;]');
-                                 return row?.dataset.noticeTitle || '';
-                             }, unseen: {{ (int) $whatsNewUnseenCount }}, unreadIds: {{ Js::from($whatsNewUnseenIds) }},
+                             x-data="{ bellOpen: false, unseen: {{ (int) $whatsNewUnseenCount }}, unreadIds: {{ Js::from($whatsNewUnseenIds) }},
                                 }" @click.outside="bellOpen = false" @whats-new-seen.window="unreadIds = unreadIds.filter(id => Number(id) !== Number($event.detail.id)); unseen = unreadIds.length">
                             @include('partials.whats-new-indicator', [
                                 'historyRoute' => 'pos.whats-new.history', 'panel' => 'pra',

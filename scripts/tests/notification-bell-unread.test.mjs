@@ -43,14 +43,15 @@ for(const layout of ['pos-app','fbr-pos-app'])test(layout+': repeated and unrela
 });
 
 const script = fs.readFileSync(new URL('../../public/js/whats-new-refresh.js', import.meta.url), 'utf8');
-function openTab({ defer = '0', initial = [], popup = 4 } = {}) {
+function openTab({ prompt = 'modal', initial = [], popup = 4 } = {}) {
     const events = {}, timers = new Map(), requests = [], arrivals = [], snapshots = [];
     let time = 100000, seq = 0, channel;
     const state = { dialog: false, next: { context: 'pra:1:2:1', revision: 'a', popup,
         unread: [4, 3, 2, 1], rows: 'list', details: 'detail' } };
     const rows = { querySelectorAll: () => initial.map(noticeId => ({ dataset: { noticeId } })) };
-    const control = { dataset: { noticeRefresh: '/pos/whats-new/history?bell=live', context: state.next.context, defer } };
+    const control = { dataset: { noticeRefresh: '/pos/whats-new/history?bell=live', context: state.next.context, prompt } };
     const bell = {
+        contains: () => false,
         querySelector: key => ({ '[data-notice-refresh]': control, '[data-notice-rows]': rows })[key],
         dispatchEvent: e => snapshots.push(e.detail), style: {},
     };
@@ -66,7 +67,7 @@ function openTab({ defer = '0', initial = [], popup = 4 } = {}) {
         createElement: () => ({ content: { querySelector: () => ({ childNodes: [] }) } }),
     };
     vm.runInNewContext(script, {
-        window: { addEventListener: listen, dispatchEvent: e => arrivals.push(e.detail) },
+        window: { addEventListener: listen, dispatchEvent: e => arrivals.push([e.type, e.detail]) },
         document, navigator: { onLine: true }, Date: { now: () => time }, AbortController,
         CustomEvent: class { constructor(type, args) { this.type = type; this.detail = args.detail; } },
         BroadcastChannel: class { constructor() { channel = this; } postMessage() {} },
@@ -96,12 +97,12 @@ test('new original on an open tab waits for a dialog, appears once and never ack
     assert.deepEqual(t.arrivals, []);
     t.state.dialog = false;
     await t.tick(2500);
-    assert.deepEqual(t.arrivals, [4]);
+    assert.deepEqual(t.arrivals, [['notice-arrived', 4]]);
     await t.tick(90000);
     await t.events.focus();
     await t.events.online();
     await t.tick(100);
-    assert.deepEqual(t.arrivals, [4]);
+    assert.deepEqual(t.arrivals, [['notice-arrived', 4]]);
     assert.equal(t.requests.length, 2);
     for (const [url, options] of t.requests) {
         assert.equal(url, '/pos/whats-new/history?bell=live');
@@ -110,8 +111,8 @@ test('new original on an open tab waits for a dialog, appears once and never ack
     }
 });
 
-test('sale deferral, previously rendered and bell-only notices stay readable without automatic interruption', async () => {
-    for (const options of [{ defer: '1' }, { initial: [4] }, { popup: null }]) {
+test('blocked prompts, previously rendered and bell-only notices stay readable without automatic interruption', async () => {
+    for (const options of [{ prompt: 'none' }, { initial: [4] }, { popup: null }]) {
         const t = openTab(options);
         t.document.hidden = true;
         await t.events.poll();
@@ -182,7 +183,7 @@ test('Roman Urdu indicator opens the latest unread detail and hides at zero, lea
         .replace('@js($single)', JSON.stringify(single)).replace('@js($plural)', JSON.stringify(plural));
     const show = indicator.match(/x-show="([^"]+)"/)[1];
     const opens = [];
-    const state = { unseen: 4, unreadIds: [15, 12, 3, 1], bellOpen: true,
+    const state = { previewId: null, unseen: 4, unreadIds: [15, 12, 3, 1], bellOpen: true,
         CustomEvent: class { constructor(type, args) { this.type = type; this.detail = args.detail; } },
         window: { dispatchEvent: e => opens.push([e.type, e.detail.id]) } };
     assert.equal(state.unseen + ' ' + vm.runInNewContext(text, state), '4 naye elaan');
@@ -193,4 +194,41 @@ test('Roman Urdu indicator opens the latest unread detail and hides at zero, lea
     assert.equal(vm.runInNewContext(text, state), 'naya elaan');
     state.unseen = 0;
     assert.equal(vm.runInNewContext(show, state), false);
+});
+
+test('open billing page with scanner focus gets one nonmodal preview after dialog, never a read or a stolen focus', async () => {
+    const t = openTab({ prompt: 'preview' });
+    const scanner = { matches: () => true };
+    t.document.activeElement = scanner;
+    t.state.dialog = true;
+    await t.events.online();
+    await t.tick(100);
+    assert.deepEqual(t.arrivals, []);
+    t.state.dialog = false;
+    await t.tick(2500);
+    assert.deepEqual(t.arrivals, [['notice-preview', 4]]);
+    const html = fs.readFileSync(new URL('../../resources/views/partials/whats-new-indicator.blade.php', import.meta.url), 'utf8');
+    const state = { previewId: null, unreadIds: [7, 4], $event: { detail: 4 }, bellOpen: false };
+    const show = html.match(/@notice-preview.window="([^"]+)"/)[1];
+    vm.runInNewContext(show, state);
+    assert.equal(state.previewId, 4);
+    const opens = [];
+    state.window = { dispatchEvent: e => opens.push([e.type, e.detail.id]) };
+    state.CustomEvent = class { constructor(type, { detail }) { Object.assign(this, { type, detail }); } };
+    const [open, dismiss] = Array.from(html.matchAll(/@click="([^"]+)"/g), match => match[1]);
+    vm.runInNewContext(open, { ...state });
+    assert.deepEqual(opens, [['open-whats-new-detail', 4]]);
+    vm.runInNewContext(dismiss, state);
+    assert.equal(state.previewId, null);
+    assert.deepEqual(state.unreadIds, [7, 4]);
+    await t.tick(92000);
+    await t.events.poll();
+    await t.tick(100);
+    assert.deepEqual(t.arrivals, [['notice-preview', 4]]);
+    assert.equal(t.document.activeElement, scanner);
+    assert.ok(t.requests.every(([, options]) => (options.method ?? 'GET') === 'GET'));
+    const reannounce = openTab({ prompt: 'preview', popup: null });
+    await reannounce.events.poll();
+    await reannounce.tick(100);
+    assert.deepEqual(reannounce.arrivals, []);
 });

@@ -6,7 +6,7 @@
     const history = document.querySelector('[data-tn-whats-new-history]');
     if (!control || !history) return;
 
-    const { noticeRefresh, context, defer } = control.dataset;
+    const { noticeRefresh, context, prompt } = control.dataset;
     const rows = bell.querySelector('[data-notice-rows]');
     const initial = new Set(Array.from(rows.querySelectorAll('[data-notice-id]'), el => Number(el.dataset.noticeId)));
     const shown = new Set();
@@ -17,12 +17,13 @@
     const reading = () => visible(bell.querySelector('[data-notice-menu]'))
         || history.querySelector('[data-notice-busy="yes"]');
     const busy = () => reading() || !document.hasFocus()
-        || document.activeElement?.matches('input, textarea, select, [contenteditable="true"]')
+        || bell.contains(document.activeElement)
+        || (prompt === 'modal' && document.activeElement?.matches('input, textarea, select, [contenteditable="true"]'))
         || Array.from(document.querySelectorAll('dialog[open], [role="dialog"], [aria-modal="true"], [role="alertdialog"], .modal, .fixed.inset-0')).some(visible);
 
     function offer() {
         clearTimeout(retry);
-        if (!pending || !available() || defer === '1') return;
+        if (!pending || !available() || !['modal', 'preview'].includes(prompt)) return;
         if (Date.now() - last > 30000) return refresh();
         if (busy()) {
             retry = setTimeout(offer, 2500);
@@ -31,7 +32,7 @@
         const id = pending;
         pending = null;
         shown.add(id);
-        window.dispatchEvent(new CustomEvent('notice-arrived', { detail: id }));
+        window.dispatchEvent(new CustomEvent(prompt === 'preview' ? 'notice-preview' : 'notice-arrived', { detail: id }));
     }
 
     async function refresh() {

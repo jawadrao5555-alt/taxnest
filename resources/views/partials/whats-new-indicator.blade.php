@@ -9,6 +9,9 @@
 {{-- During billing, expand inside the existing header only. No overlay, focus
      change or read receipt. The close button dismisses just this preview. --}}
 <style>
+    @media (min-width: 1280px) {
+        [data-notice-indicator] [data-notice-headline] { display: block; }
+    }
     @media (max-width: 639px) {
         [data-notice-bell] [data-notice-indicator] {
             max-width: min(19vw, 74px);
@@ -42,7 +45,7 @@
         <span aria-live="polite" aria-atomic="true">
             <span x-text="unseen"></span>
             <span x-text="unseen === 1 ? @js($single) : @js($plural)"></span>
-            <span x-text="headline" class="truncate text-[11px]" :class="previewId ? 'block' : 'hidden xl:block'"></span>
+            <span data-notice-headline x-text="headline" class="truncate text-[11px]" :class="previewId ? 'block' : 'hidden'"></span>
         </span>
     </button>
     <button type="button" x-show="previewId" x-cloak @click="previewId = null"

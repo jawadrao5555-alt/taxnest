@@ -9,6 +9,14 @@
 {{-- During billing, expand inside the existing header only. No overlay, focus
      change or read receipt. The close button dismisses just this preview. --}}
 <style>
+    /* Leave space for the mandatory management chip and profile action. */
+    @media (min-width: 640px) {
+        [data-tn-topnav="fbr"].tn-impersonated-header [data-notice-indicator] {
+            max-width: 96px;
+            font-size: 11px;
+            line-height: 13px;
+        }
+    }
     @media (min-width: 1280px) {
         [data-notice-indicator] [data-notice-headline] { display: block; }
     }

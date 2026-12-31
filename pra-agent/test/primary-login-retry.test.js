@@ -200,3 +200,78 @@ test('cold attempt cannot survive logout while waiting on the dashboard',async()
  d.response=d.good;await d.visit(d.sale);d.beat();await tick();
  assert.equal(d.calls.length,1);assert.equal(await d.ready(),false);
 });
+
+// Real Open POS 1 IPC + existing-window path. No browser page or live data.
+function reopenPrimary(d) {
+ const win=d.c.getPosWindowRef(), ipc=new Map();
+ const windowSource=fs.readFileSync(__dirname+'/../src/pos-window.js','utf8');
+ function extract(start,end){
+  const i=windowSource.indexOf(start), j=windowSource.indexOf(end,i);
+  assert.ok(i>=0&&j>i);return windowSource.slice(i,j);
+ }
+ let focused=0;
+ Object.assign(win,{isMinimized:()=>false,show(){},focus(){focused++},on(){}});
+ Object.assign(d.contents,{executeJavaScript:async()=>true,loadURL(){assert.fail('must not reload')}});
+ Object.assign(d.c,{process:{platform:'linux'},getMigratedAgentConfig:()=>d.cfg,posSlots:[{window:win}],
+   lastResumeChecks:new WeakMap(),ipcMain:{handle:(k,f)=>ipc.set(k,f)}});
+ vm.runInContext([extract('function runResumeCheck','// ─── Silent downloads'),
+   extract('function openPosWindow','  const onKioskToggleCb')+'}',
+   part('function openPos(slotNumber','// FBR POS window'),
+   part("ipcMain.handle('open-pos-window'",'// Explicit owner/cashier click')].join('\n'),d.c);
+ assert.equal(ipc.get('open-pos-window')({},1).ok,true);
+ assert.equal(focused,1);
+}
+test('Open POS 1: registered heartbeat before first scope schedules inbound sync without waiting for another pulse',async()=>{
+ const d=desk();d.beat();await tick();
+ let finish;d.response=new Promise(resolve=>{finish=resolve});
+ await d.visit(d.sale);reopenPrimary(d);
+ assert.equal(await d.ready(),false);assert.equal(d.calls.length,1);
+ finish(d.good);await tick();
+ assert.equal(await d.ready(),true);assert.equal(d.calls.length,1);
+ assert.equal(await d.ready({action:'order.settle'}),false);
+ assert.equal(await d.ready({branch_id:'8'}),false);
+});
+test('Open POS 1: stalled initial confirmed scope has a deadline and uses only the next registered heartbeat',async()=>{
+ const d=desk();d.beat();await tick();
+ const controller=new AbortController();
+ d.c.AbortSignal={timeout(ms){assert.equal(ms,15000);return controller.signal}};
+ const request=d.contents.session.fetch;
+ d.contents.session.fetch=async(url,options)=>{
+  if(!url.endsWith('/local-core-scope')||d.calls.length)return request(url,options);
+  d.calls.push({url,options});
+  return new Promise((_,reject)=>options.signal?.addEventListener('abort',()=>reject(Error('timeout'))));
+ };
+ await d.visit(d.sale);reopenPrimary(d);
+ assert.equal(d.calls.length,1);assert.equal(await d.ready(),false);
+ assert.equal(d.calls[0].options.signal,controller.signal);
+ controller.abort();await tick();d.response=d.good;
+ assert.equal(d.calls.length,1);d.c.AbortSignal=AbortSignal;d.beat();await tick();
+ assert.equal(d.calls.length,2);assert.equal(await d.ready(),true);
+});
+
+for(const stop of ['expired','denied','wrong-company','logout','read-only','unregistered']){
+ test('Open POS 1 never repairs authority by focus: '+stop,async()=>{
+  const d=desk();d.beat();await tick();
+  let finish;d.response=new Promise(resolve=>{finish=resolve});
+  await d.visit(d.sale);reopenPrimary(d);
+  let result=d.good;
+  if(stop==='expired')d.lease.expires_at=new Date(0).toISOString();
+  if(stop==='denied')result={status:403};
+  if(stop==='wrong-company')result={...d.good,json:async()=>({...await d.good.json(),company_id:'99'})};
+  if(stop==='logout')await d.visit('https://counter.invalid/pos/logout');
+  if(stop==='read-only')d.runtime.store.readOnly=true;
+  if(stop==='unregistered'){d.gate.local_core.device_registered=false;d.beat()}
+  finish(result);await tick();
+  assert.equal(d.calls.length,1);assert.equal(await d.ready(),false);
+  assert.equal(d.c.coreLanDomain(),false);
+ });
+}
+test('Open POS 1 initial sync respects existing outbox retry floor',async()=>{
+ const d=desk();d.beat();await tick();
+ let delay;
+ Object.assign(d.c,{coreTimer:null,Date:{now:()=>1000,parse:Date.parse},setTimeout:(_,ms)=>{delay=ms}});
+ d.runtime.retryAt=46000;
+ vm.runInContext(part('function scheduleCoreSync(delay)','function openLocalCoreRuntime'),d.c);
+ d.response=d.good;await d.visit(d.sale);reopenPrimary(d);
+ assert.equal(delay,45000);assert.equal(d.calls.length,1);assert.equal(await d.ready(),false);
+});

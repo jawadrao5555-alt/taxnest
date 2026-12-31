@@ -691,7 +691,10 @@ async function refreshTrustedPosScope(ses, origin, confirmedLogin = null, retry 
   let received = false;
   try {
     const response = await ses.fetch(origin + '/pos/desktop/local-core-scope', {
-      ...(retry ? {redirect:'manual', cache:'no-store', credentials:'include', signal:AbortSignal.timeout(15000)} : {}),
+      // A pending first fetch otherwise keeps the login hook in flight indefinitely.
+      // Only a confirmed primary can enter the existing bounded transport retry.
+      ...(retry || eligible ? {signal:AbortSignal.timeout(15000)} : {}),
+      ...(retry ? {redirect:'manual', cache:'no-store', credentials:'include'} : {}),
       headers: {
       Accept: 'application/json',
       'X-NestPOS-Device-Uid': getDeviceUid(),
@@ -722,6 +725,12 @@ async function refreshTrustedPosScope(ses, origin, confirmedLogin = null, retry 
         String(leaseScope.device_uid || leaseScope.device_id || '') !== getDeviceUid() ||
         (leaseScope.device_uid && leaseScope.device_id &&
          String(leaseScope.device_uid) !== String(leaseScope.device_id))) return null;
+    // A heartbeat can finish its sync before the first login response. Check
+    // the confirmed binding before installing the scope (retryLocation requires
+    // no prior scope). A focus/reopen never issues or extends authorization.
+    const initialSync = !retry && eligible && !response.redirected &&
+      Date.parse(lease.expires_at) > Date.now() && retryLocation(a) === 'sale' &&
+      heartbeatAllowsCore({...config, deviceUid:a.device}, lastPositiveCoreHeartbeat);
     trustedPosScope = { company_id: String(data.company_id), branch_id: String(data.branch_id),
       user_id: String(data.user_id), webContents: contents, configCompanyId: String(config.companyId || ''),
       device_uid: getDeviceUid(), lease, sessionBinding:data.desktop_resume };
@@ -732,7 +741,7 @@ async function refreshTrustedPosScope(ses, origin, confirmedLogin = null, retry 
       coreRuntime.domain = null;
       coreRuntime.snapshotClient = null;
     }
-    if (retry) scheduleCoreSync(0);
+    if (retry || initialSync) scheduleCoreSync(0);
     return trustedPosScope;
   } catch (e) {
     return received ? null : missed();

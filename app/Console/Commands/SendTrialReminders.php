@@ -106,7 +106,9 @@ class SendTrialReminders extends Command
         $ovSubs = Subscription::where('active', true)
             ->whereIn('override_type', ['temporary', 'grace'])
             ->whereNotNull('override_until')
-            ->whereBetween('override_until', [now(), now()->addDays(7)->endOfDay()])
+            ->where('override_until', '>', now())
+            // The seventh selected day may have an exclusive cutoff on day eight.
+            ->where('override_until', '<=', now()->addDays(8)->startOfDay())
             ->whereHas('company', fn ($q) => $q->where('is_internal_account', false))
             ->with('company')
             ->get();
@@ -114,18 +116,19 @@ class SendTrialReminders extends Command
         foreach ($ovSubs as $sub) {
             $company = $sub->company;
             $window = ($company && $company->product_type === 'fbrpos' && $sub->override_type === 'temporary') ? 7 : 2;
-            if ($sub->override_until->gt(now()->addDays($window)->endOfDay())) {
+            $lastDay = $sub->overrideDisplayDate();
+            if (!$sub->override_until->isFuture() || $lastDay->gt(now()->addDays($window)->endOfDay())) {
                 continue;
             }
             $email = $company ? $this->recipientEmail($company) : null;
             if (!$email) {
                 continue;
             }
-            $until = $sub->override_until->format('d M Y');
+            $until = $lastDay->format('d M Y');
             // Dedup per expiry date so an extended override warns again before the NEW date.
             if ($this->fire(
                 $company,
-                'override_reminder_' . $sub->override_until->toDateString(),
+                'override_reminder_' . $lastDay->toDateString(),
                 $email,
                 'Your TaxNest access is ending soon',
                 'Access ending soon',

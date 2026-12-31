@@ -18,6 +18,7 @@ class Subscription extends Model
         'active',
         'override_type',
         'override_until',
+        'temporary_grant_basis',
         'override_granted_at',
         'free_invoice_limit',
         'override_reason',
@@ -44,6 +45,10 @@ class Subscription extends Model
     protected static function booted(): void
     {
         static::updating(function (self $subscription) {
+            if ($subscription->getRawOriginal('temporary_grant_basis') !== null
+                && $subscription->isDirty('override_type') && $subscription->override_type !== 'temporary') {
+                $subscription->temporary_grant_basis = null;
+            }
             // Assignment owns creation. Historical rows remain unknown; a
             // later update must not mint or replace their purchase evidence.
             if ($subscription->isDirty('purchase_snapshot') || $subscription->isDirty('lifecycle_snapshot')) {
@@ -70,12 +75,46 @@ class Subscription extends Model
         return false;
     }
 
+    // The persisted instant always controls access. Only a matching Admin date
+    // marker can move the displayed day back from the exclusive PKT cutoff.
+    public function overrideDisplayDate(): ?\Illuminate\Support\Carbon
+    {
+        $until = $this->override_until?->copy();
+        if ($until && $this->override_type === 'temporary' && $this->override_by
+            && $until->format('H:i:s') === '00:00:00'
+            && $this->temporary_grant_basis === $until->copy()->subDay()->toDateString()) {
+            return $until->subDay();
+        }
+
+        return $until;
+    }
+
+    // Midnight only identifies rows needing review. It never authorizes conversion.
+    public function needsTemporaryDateReview(): bool
+    {
+        return $this->active && $this->override_type === 'temporary'
+            && $this->override_by && $this->override_granted_at
+            && $this->temporary_grant_basis === null
+            && $this->override_until?->format('H:i:s') === '00:00:00'
+            && $this->override_until->isFuture();
+    }
+
+    public function temporaryReviewToken(int $adminId): string
+    {
+        $fields = ['company_id', 'id', 'override_type', 'override_by', 'override_granted_at',
+            'override_until', 'override_reason', 'free_invoice_limit', 'temporary_grant_basis',
+            'pricing_plan_id', 'end_date', 'updated_at'];
+        $values = array_map(fn ($key) => $this->getRawOriginal($key), $fields);
+
+        return hash_hmac('sha256', json_encode([$adminId, $values], JSON_THROW_ON_ERROR), config('app.key'));
+    }
+
     public function overrideLabel(): string
     {
         return match ($this->override_type) {
             'lifetime' => 'Lifetime Free',
             'usage_free' => 'Free Invoices (' . ($this->free_invoice_limit ?? 'Unlimited') . ')',
-            'temporary' => 'Temporary Access until ' . optional($this->override_until)->format('Y-m-d') . ($this->free_invoice_limit ? " · {$this->free_invoice_limit} invoices" : ''),
+            'temporary' => 'Temporary Access until ' . optional($this->overrideDisplayDate())->format('Y-m-d') . ($this->free_invoice_limit ? " · {$this->free_invoice_limit} invoices" : ''),
             'grace' => 'Grace Period until ' . optional($this->override_until)->format('Y-m-d'),
             default => 'No Override',
         };

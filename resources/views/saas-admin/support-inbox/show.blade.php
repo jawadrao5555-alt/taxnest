@@ -131,8 +131,15 @@
                     <div class="flex-1">
                         <label for="support-owner" class="block text-xs font-medium text-gray-400 mb-1">Case owner</label>
                         <select id="support-owner" name="assigned_admin_id" required class="w-full rounded-lg bg-gray-800 border border-gray-700 text-white text-sm px-3 py-2">
+                            @php
+                                $caseOwnerInput = old('assigned_admin_id', $supportCase->assigned_admin_id);
+                                $caseOwnerId = (is_int($caseOwnerInput) || is_string($caseOwnerInput))
+                                    && preg_match('/^[1-9][0-9]*$/D', (string) $caseOwnerInput)
+                                    ? (string) $caseOwnerInput : null;
+                            @endphp
+                            <option value="">Choose a case owner</option>
                             @foreach($supportOwners as $owner)
-                                <option value="{{ $owner->id }}" @selected((int) old('assigned_admin_id', $supportCase->assigned_admin_id) === (int) $owner->id)>{{ $owner->name }} · {{ $owner->role }}</option>
+                                <option value="{{ $owner->id }}" @selected($caseOwnerId === (string) $owner->id)>{{ $owner->name }} · {{ $owner->role }}</option>
                             @endforeach
                         </select>
                     </div>

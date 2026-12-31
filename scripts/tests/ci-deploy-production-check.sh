@@ -379,6 +379,8 @@ if [ -f "$ROOT/scripts/tests/deploy-unattended-safety-check.sh" ]; then
     || bad "unattended Deploy Production safety checks failed"
 fi
 
+node "$ROOT/scripts/tests/table-refresh-maintenance.cjs" || bad "standalone table refresh continuity"
+
 echo ""
 if [ "$FAILS" -eq 0 ]; then
   echo "ALL CHECKS PASSED"

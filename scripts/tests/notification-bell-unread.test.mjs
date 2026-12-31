@@ -41,3 +41,135 @@ for(const layout of ['pos-app','fbr-pos-app'])test(layout+': repeated and unrela
  vm.runInNewContext(handler,state);assert.equal(state.unseen,2);
  state.$event.detail.id=999;vm.runInNewContext(handler,state);assert.equal(state.unseen,2);
 });
+
+const script = fs.readFileSync(new URL('../../public/js/whats-new-refresh.js', import.meta.url), 'utf8');
+function openTab({ defer = '0', initial = [], popup = 4 } = {}) {
+    const events = {}, timers = new Map(), requests = [], arrivals = [], snapshots = [];
+    let time = 100000, seq = 0, channel;
+    const state = { dialog: false, next: { context: 'pra:1:2:1', revision: 'a', popup,
+        unread: [4, 3, 2, 1], rows: 'list', details: 'detail' } };
+    const rows = { querySelectorAll: () => initial.map(noticeId => ({ dataset: { noticeId } })) };
+    const control = { dataset: { noticeRefresh: '/pos/whats-new/history?bell=live', context: state.next.context, defer } };
+    const bell = {
+        querySelector: key => ({ '[data-notice-refresh]': control, '[data-notice-rows]': rows })[key],
+        dispatchEvent: e => snapshots.push(e.detail), style: {},
+    };
+    const history = {
+        replaceChildren() {},
+        querySelector: key => key.includes('detail-id') ? {} : null,
+    };
+    const listen = (name, callback) => { events[name] = callback; };
+    const document = {
+        hidden: false, hasFocus: () => true, addEventListener: listen,
+        querySelector: key => key.includes('bell') ? bell : history,
+        querySelectorAll: () => state.dialog ? [{ getClientRects: () => [1] }] : [],
+        createElement: () => ({ content: { querySelector: () => ({ childNodes: [] }) } }),
+    };
+    vm.runInNewContext(script, {
+        window: { addEventListener: listen, dispatchEvent: e => arrivals.push(e.detail) },
+        document, navigator: { onLine: true }, Date: { now: () => time }, AbortController,
+        CustomEvent: class { constructor(type, args) { this.type = type; this.detail = args.detail; } },
+        BroadcastChannel: class { constructor() { channel = this; } postMessage() {} },
+        setInterval: fn => { events.poll = fn; },
+        setTimeout(fn, ms) { timers.set(++seq, { fn, due: time + ms }); return seq; },
+        clearTimeout: id => timers.delete(id),
+        fetch: async (url, options) => {
+            requests.push([url, options]);
+            return { ok: true, json: async () => state.next };
+        },
+    });
+    async function tick(ms) {
+        time += ms;
+        for (const [id, timer] of [...timers]) {
+            if (timer.due <= time && timers.delete(id)) await timer.fn();
+        }
+    }
+    return { events, arrivals, snapshots, requests, state, tick, document, channel };
+}
+
+test('new original on an open tab waits for a dialog, appears once and never acknowledges on refresh', async () => {
+    const t = openTab();
+    t.state.dialog = true;
+    await t.events.poll();
+    await t.tick(100);
+    assert.deepEqual(t.snapshots, [[4, 3, 2, 1]]);
+    assert.deepEqual(t.arrivals, []);
+    t.state.dialog = false;
+    await t.tick(2500);
+    assert.deepEqual(t.arrivals, [4]);
+    await t.tick(90000);
+    await t.events.focus();
+    await t.events.online();
+    await t.tick(100);
+    assert.deepEqual(t.arrivals, [4]);
+    assert.equal(t.requests.length, 2);
+    for (const [url, options] of t.requests) {
+        assert.equal(url, '/pos/whats-new/history?bell=live');
+        assert.equal(options.method ?? 'GET', 'GET');
+        assert.equal(options.cache, 'no-store');
+    }
+});
+
+test('sale deferral, previously rendered and bell-only notices stay readable without automatic interruption', async () => {
+    for (const options of [{ defer: '1' }, { initial: [4] }, { popup: null }]) {
+        const t = openTab(options);
+        t.document.hidden = true;
+        await t.events.poll();
+        assert.equal(t.requests.length, 0);
+        t.document.hidden = false;
+        await t.events.visibilitychange();
+        await t.tick(100);
+        assert.equal(t.snapshots.length, 1);
+        assert.deepEqual(t.arrivals, []);
+    }
+});
+
+test('a confirmed read invalidates late replies and a second tab rechecks without trusting message content', async () => {
+    const t = openTab();
+    const old = t.events.poll();
+    t.events['whats-new-seen']();
+    await old;
+    assert.deepEqual(t.snapshots, []);
+    t.state.next.unread = [3, 2, 1];
+    t.state.next.popup = null;
+    t.channel.onmessage({ data: [99] });
+    await t.tick(16000);
+    assert.deepEqual(t.snapshots, [[3, 2, 1]]);
+    t.state.next = { ...t.state.next, revision: 'b', context: 'pra:2:2:1' };
+    await t.tick(90000);
+    await t.events.poll();
+    assert.equal(t.snapshots.length, 1);
+});
+
+test('automatic appearance is passive, dismissal retries and confirms only once', async () => {
+    let calls = 0;
+    const f = fixture(async () => ({ ok: ++calls > 1, json: async () => ({ ok: true }) }));
+    const handler = html.match(/@notice-arrived.window="([^"]+)"/)[1].replace('{{ (int) $detailUpdate->id }}', '123');
+    f.ui.$event = { detail: 123 };
+    // Alpine calls methods with its reactive component as receiver.
+    f.ui.showDetail = f.ui.showDetail.bind(f.ui);
+    vm.runInNewContext(handler, f.ui);
+    assert.equal(f.ui.open, true);
+    assert.equal(calls, 0);
+    await f.ui.dismissDetail();
+    assert.equal(f.ui.open, true);
+    assert.equal(f.events.length, 0);
+    await f.ui.dismissDetail();
+    await f.ui.dismissDetail();
+    assert.equal(f.ui.open, false);
+    assert.equal(f.events.length, 1);
+});
+
+for (const path of ['layouts/pos-app', 'layouts/fbr-pos-app', 'partials/di-update-bell']) {
+    test(path + ': four reads in arbitrary order, duplicate and zero', () => {
+        const source = fs.readFileSync(new URL('../../resources/views/' + path + '.blade.php', import.meta.url), 'utf8');
+        assert.match(source, /partials.whats-new-indicator/);
+        const handler = source.match(/@whats-new-seen.window="(unreadIds = [^"]+)"/)[1];
+        const state = { unreadIds: [4, 3, 2, 1], unseen: 4 };
+        for (const [id, count] of [[2, 3], [2, 3], [4, 2], [1, 1], [3, 0]]) {
+            state.$event = { detail: { id } };
+            vm.runInNewContext(handler, state);
+            assert.equal(state.unseen, count);
+        }
+    });
+}

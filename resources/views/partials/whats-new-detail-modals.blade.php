@@ -58,10 +58,12 @@
             }
         }"
         @whats-new-seen.window="if (Number($event.detail.id) === {{ (int) $detailUpdate->id }}) wasSeen = true"
+        @notice-arrived.window="if (!wasSeen && !open && Number($event.detail) === {{ (int) $detailUpdate->id }}) { automatic = true; showDetail() }"
         @open-whats-new-detail.window="if (Number($event.detail.id) === {{ (int) $detailUpdate->id }}) openDetail()"
         @keydown.escape.window="if (open) dismissDetail()"
         @keydown.tab="window.TnModalA11y.trap($event, $refs.detailDialog)"
         @click.self="dismissDetail()"
+        :data-notice-busy="open || savingSeen ? 'yes' : 'no'"
         x-show="open"
         x-cloak
         x-ref="detailDialog"

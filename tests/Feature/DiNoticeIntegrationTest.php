@@ -41,6 +41,10 @@ class DiNoticeIntegrationTest extends TestCase
         $this->assertDatabaseMissing('app_update_seens', ['user_id' => $user->id, 'app_update_id' => $di->id]);
 
         $this->travelOutsideAnnouncementWindow();
+        $this->getJson('/whats-new/history?bell=live', [
+            'X-Notice-Context' => "di:{$user->id}:{$company}:1",
+        ])->assertOk()->assertJsonPath('unread', [$di->id])->assertJsonPath('popup', $di->id);
+        $this->assertSame(0, DB::table('app_update_seens')->count());
         $history = $this->get('/whats-new/history');
         $history->assertOk()->assertSee('data-tn-auto-popup="'.$di->id.'"', false)->assertDontSee('New POS fixture');
         $this->postJson('/whats-new/seen', ['update_id' => $pos->id])->assertNotFound();

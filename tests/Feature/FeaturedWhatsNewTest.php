@@ -238,6 +238,57 @@ class FeaturedWhatsNewTest extends TestCase
         ]);
     }
 
+    public function test_open_company_admin_bell_refreshes_four_notices_and_only_reads_the_selected_id(): void
+    {
+        $admin = User::findOrFail($this->posAdminId);
+        $other = $admin->replicate();
+        $other->email = 'second-admin@wnf.test';
+        $other->save();
+        $this->actingAs($admin, 'pos')->get('/pos/my-profile')->assertOk()
+            ->assertSee('data-notice-refresh="/pos/whats-new/history?bell=live"', false);
+        $url = '/pos/whats-new/history?bell=live';
+        $headers = ['X-Notice-Context' => "pra:{$admin->id}:{$this->posCompanyId}:1"];
+        $this->getJson($url, $headers)->assertOk()->assertJsonPath('unread', []);
+        $ids = [];
+        foreach (range(1, 4) as $i) {
+            $ids[] = $this->makeUpdate('Shop notice '.$i, 'pos', false)->id;
+        }
+        $this->makeUpdate('Other panel only', 'fbr_pos', false);
+        $snapshot = $this->getJson($url, $headers)->assertOk()
+            ->assertJsonPath('popup', $ids[3])->assertJsonPath('unread', array_reverse($ids));
+        $this->assertStringNotContainsString('Other panel only', $snapshot->json('rows'));
+        $this->getJson($url, $headers + ['X-Notice-Revision' => $snapshot->json('revision')])
+            ->assertOk()->assertJsonMissingPath('details')->assertJsonMissingPath('rows');
+        $this->assertSame(0, AppUpdateSeen::count());
+
+        $remaining = array_reverse($ids);
+        foreach ([1, 1, 3, 0, 2] as $index) {
+            $this->postJson('/pos/whats-new/seen', ['update_id' => $ids[$index]])->assertOk();
+            $remaining = array_values(array_diff($remaining, [$ids[$index]]));
+            $this->getJson($url, $headers)->assertOk()->assertJsonPath('unread', $remaining);
+        }
+        $this->assertSame(4, AppUpdateSeen::count());
+        $this->actingAs($other, 'pos')->getJson($url, $headers)->assertStatus(409);
+        $this->getJson($url, ['X-Notice-Context' => "pra:{$other->id}:{$this->posCompanyId}:1"])
+            ->assertOk()->assertJsonPath('unread', array_reverse($ids));
+        $this->actingAs(User::find($this->cashierId), 'pos')->getJson($url, $headers)->assertForbidden();
+    }
+
+    public function test_fbr_snapshot_respects_shared_priority_and_expiry(): void
+    {
+        $this->actingAs(User::find($this->fbrAdminId), 'fbrpos');
+        $url = '/fbr-pos/whats-new/history?bell=live';
+        $context = "fbr:{$this->fbrAdminId}:{$this->fbrCompanyId}:";
+        $headers = ['X-Notice-Context' => $context.'1'];
+        $this->travelInsideAnnouncementWindow();
+        $new = $this->makeUpdate('Shared shop notice', 'all', false);
+        $old = $this->makeUpdate('Expired notice', 'fbr_pos', false);
+        $old->forceFill(['created_at' => now()->subDays(10)])->save();
+        $this->getJson($url, $headers)->assertOk()->assertJsonPath('popup', null)
+            ->assertJsonPath('unread', [$new->id]);
+        $this->assertSame(0, AppUpdateSeen::count());
+    }
+
     public function test_empty_history_keeps_acknowledgement_component_on_both_panels(): void
     {
         $this->assertSame(0, AppUpdate::count());

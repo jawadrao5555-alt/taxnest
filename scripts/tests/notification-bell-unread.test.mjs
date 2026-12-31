@@ -177,6 +177,8 @@ for (const path of ['layouts/pos-app', 'layouts/fbr-pos-app', 'partials/di-updat
 
 test('Roman Urdu indicator opens the latest unread detail and hides at zero, leaving the list separate', () => {
     const indicator = fs.readFileSync(new URL('../../resources/views/partials/whats-new-indicator.blade.php', import.meta.url), 'utf8');
+    assert.match(indicator, /aria-live="polite" aria-atomic="true"/);
+    assert.doesNotMatch(indicator, /role="status"/, 'page forms own the confirmation status');
     const labels = indicator.match(/'rur' => (\[[^\]]+\])/)[1];
     const [single, plural] = vm.runInNewContext(labels);
     const text = indicator.match(/x-text="(unseen === 1[^"]+)"/)[1]

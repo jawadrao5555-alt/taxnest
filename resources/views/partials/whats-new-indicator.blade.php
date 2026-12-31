@@ -39,7 +39,7 @@
             data-prompt="{{ $prompt }}"
             @click="bellOpen = false; window.dispatchEvent(new CustomEvent('open-whats-new-detail', { detail: { id: previewId || unreadIds[0] } }))"
             :title="headline" :aria-label="headline + ' · ' + unseen + ' ' + (unseen === 1 ? @js($single) : @js($plural))">
-        <span role="status" aria-atomic="true">
+        <span aria-live="polite" aria-atomic="true">
             <span x-text="unseen"></span>
             <span x-text="unseen === 1 ? @js($single) : @js($plural)"></span>
             <span x-text="headline" class="truncate text-[11px]" :class="previewId ? 'block' : 'hidden xl:block'"></span>

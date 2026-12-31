@@ -173,3 +173,24 @@ for (const path of ['layouts/pos-app', 'layouts/fbr-pos-app', 'partials/di-updat
         }
     });
 }
+
+test('Roman Urdu indicator opens the latest unread detail and hides at zero, leaving the list separate', () => {
+    const indicator = fs.readFileSync(new URL('../../resources/views/partials/whats-new-indicator.blade.php', import.meta.url), 'utf8');
+    const labels = indicator.match(/'rur' => (\[[^\]]+\])/)[1];
+    const [single, plural] = vm.runInNewContext(labels);
+    const text = indicator.match(/x-text="(unseen === 1[^"]+)"/)[1]
+        .replace('@js($single)', JSON.stringify(single)).replace('@js($plural)', JSON.stringify(plural));
+    const show = indicator.match(/x-show="([^"]+)"/)[1];
+    const opens = [];
+    const state = { unseen: 4, unreadIds: [15, 12, 3, 1], bellOpen: true,
+        CustomEvent: class { constructor(type, args) { this.type = type; this.detail = args.detail; } },
+        window: { dispatchEvent: e => opens.push([e.type, e.detail.id]) } };
+    assert.equal(state.unseen + ' ' + vm.runInNewContext(text, state), '4 naye elaan');
+    vm.runInNewContext(indicator.match(/@click="([^"]+)"/)[1], state);
+    assert.deepEqual(opens, [['open-whats-new-detail', 15]]);
+    assert.equal(state.unseen, 4);
+    state.unseen = 1;
+    assert.equal(vm.runInNewContext(text, state), 'naya elaan');
+    state.unseen = 0;
+    assert.equal(vm.runInNewContext(show, state), false);
+});

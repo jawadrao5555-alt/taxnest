@@ -165,6 +165,9 @@ for (const path of ['layouts/pos-app', 'layouts/fbr-pos-app', 'partials/di-updat
     test(path + ': four reads in arbitrary order, duplicate and zero', () => {
         const source = fs.readFileSync(new URL('../../resources/views/' + path + '.blade.php', import.meta.url), 'utf8');
         assert.match(source, /partials.whats-new-indicator/);
+        const listButton = source.split('data-tn-topnav-control="notification"')[1].split('</button>')[0];
+        assert.match(listButton, /bellOpen = !bellOpen/);
+        assert.match(listButton, /x-show="unseen > 0" x-cloak x-text="unseen"/);
         const handler = source.match(/@whats-new-seen.window="(unreadIds = [^"]+)"/)[1];
         const state = { unreadIds: [4, 3, 2, 1], unseen: 4 };
         for (const [id, count] of [[2, 3], [2, 3], [4, 2], [1, 1], [3, 0]]) {

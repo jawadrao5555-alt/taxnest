@@ -125,6 +125,14 @@ class SendTrialReminders extends Command
                 continue;
             }
             $until = $lastDay->format('d M Y');
+            $headline = "The free access granted to {$company->name} ends on {$until}.";
+            if ($sub->override_type === 'temporary') {
+                // Only overrideDisplayDate() can identify a confirmed inclusive day.
+                $cutoff = $sub->override_until->copy()->setTimezone('Asia/Karachi');
+                $headline = $lastDay->lt($cutoff)
+                    ? "Free access for {$company->name} is scheduled through the end of {$until} (PKT)."
+                    : "Free access for {$company->name} ends on {$until} at {$cutoff->format('H:i:s')} PKT.";
+            }
             // Dedup per expiry date so an extended override warns again before the NEW date.
             if ($this->fire(
                 $company,
@@ -132,9 +140,11 @@ class SendTrialReminders extends Command
                 $email,
                 'Your TaxNest access is ending soon',
                 'Access ending soon',
-                "The free access granted to {$company->name} ends on {$until}.",
+                $headline,
                 [
-                    'To keep your billing running without interruption, please subscribe to a plan before that date.',
+                    $sub->override_type === 'temporary'
+                        ? 'To keep billing without interruption, please subscribe before your free access ends.'
+                        : 'To keep your billing running without interruption, please subscribe to a plan before that date.',
                     'Log in to your account and open the Billing page to choose the package that fits your business.',
                 ]
             )) {

@@ -17,6 +17,7 @@ class AppUpdate extends Model
     public const LIVE_DAYS = 7;
 
     protected $fillable = [
+        'recipient_role', 'windows_channel',
         'title', 'points', 'image_path', 'audience', 'target_categories', 'type', 'is_published', 'is_featured', 'created_by',
         // Task 1582: category family this update is for (all / food_service /
         // goods_retail / pharmacy / services). Legacy rows read as 'all'.
@@ -76,11 +77,19 @@ class AppUpdate extends Model
     public static function bellForCompany(?Company $company, string $panel, int $userId): array
     {
         $seenIds = self::seenIdsForUser($userId);
-        $updates = self::forCompany($company, $panel)->forCompanyFamily($company)->published()->liveWindow()
+        $updates = self::forCompany($company, $panel, $userId)->forCompanyFamily($company)->published()->liveWindow()
             ->orderByDesc('created_at')->orderByDesc('id')->get();
         $unseenIds = $updates->reject(fn ($update) => in_array($update->id, $seenIds))
             ->pluck('id')->map(fn ($id) => (int) $id)->values()->all();
         return ['updates' => $updates, 'seenIds' => $seenIds, 'unseenIds' => $unseenIds];
+    }
+
+    private function recipientIdentity(): array
+    {
+        $role = $this->recipient_role ?? 'eligible';
+        $channel = $this->windows_channel ?? 'any';
+        // Keep the original digest byte-identical for existing announcements.
+        return $role === 'eligible' && $channel === 'any' ? [] : [[$role, $channel]];
     }
 
     /** Customer copy and audience identify a popup. Styling and publication receipts do not. */
@@ -90,7 +99,7 @@ class AppUpdate extends Model
         sort($categories);
         return hash('sha256', json_encode([
             $this->storedDisplayTitle(), array_map(fn ($point) => trim((string) $point), (array) $this->points),
-            $this->audience ?: 'pos', $this->audience_family, $categories,
+            $this->audience ?: 'pos', $this->audience_family, $categories, ...$this->recipientIdentity(),
         ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
     }
 
@@ -170,6 +179,7 @@ class AppUpdate extends Model
             'type' => $this->type,
             'featured' => (bool) $this->is_featured,
             'revision' => $this->announcement_revision ?: null,
+            ...$this->recipientIdentity(),
         ], JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR));
     }
 
@@ -353,13 +363,14 @@ class AppUpdate extends Model
      *
      * Used by the PRA layout, the FBR layout and the mark-seen endpoint.
      */
-    public function scopeForCompany($query, ?Company $company, ?string $panel = null)
+    public function scopeForCompany($query, ?Company $company, ?string $panel = null, ?int $userId = null)
     {
         $panel = $panel ?: ($company?->product_type === 'di' ? 'di' : \App\Services\PosFeatureService::panelFor($company));
         $expectedProduct = ['pra' => 'pos', 'fbr' => 'fbrpos', 'di' => 'di'][$panel] ?? null;
         if (!$expectedProduct || !$company || $company->product_type !== $expectedProduct) {
             return $query->whereRaw('1 = 0');
         }
+        \App\Services\NoticeRecipients::constrain($query, $panel, $company, $userId);
         // Legacy 'all' means both POS panels only, never DI.
         $audiences = $panel === 'di' ? ['di'] : ($panel === 'fbr' ? ['fbr_pos', 'all'] : ['pos', 'all']);
         $query->whereIn('audience', $audiences)

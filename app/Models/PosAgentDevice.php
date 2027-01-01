@@ -20,6 +20,7 @@ class PosAgentDevice extends Model
         'hostname',
         'name',
         'agent_version',
+        'notice_version_at',
         'last_seen_at',
         'printers',
         'printers_reported_at',
@@ -28,7 +29,7 @@ class PosAgentDevice extends Model
         'counter_observations',
     ];
 
-    protected $hidden = ['core_snapshot_revision', 'core_snapshot_hash', 'counter_observations', 'pra_ack_at', 'ims_local_ack_at', 'ims_central_ack_at'];
+    protected $hidden = ['notice_version_at', 'core_snapshot_revision', 'core_snapshot_hash', 'counter_observations', 'pra_ack_at', 'ims_local_ack_at', 'ims_central_ack_at'];
 
     protected $casts = [
         'counter_observations' => 'array',

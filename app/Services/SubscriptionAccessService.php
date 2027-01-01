@@ -322,6 +322,10 @@ class SubscriptionAccessService
             'until' => $until->format('Y-m-d'),
             'days_left' => $daysLeft,
             'invoices_left' => $invoicesLeft,
+            ...($subscription->override_type === 'temporary' ? [
+                'full_day' => $until->lt($subscription->override_until),
+                'cutoff_pkt' => $subscription->override_until->copy()->setTimezone('Asia/Karachi')->format('Y-m-d H:i:s'),
+            ] : []),
             'type' => $subscription->override_type,
         ];
     }

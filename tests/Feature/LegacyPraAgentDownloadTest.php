@@ -44,7 +44,9 @@ final class LegacyPraAgentDownloadTest extends TestCase
             ->push([], 502)->push($this->release('7.1.2'))]);
         $this->get(self::DOWNLOAD)->assertStatus(302);
         $this->travel(59)->seconds();
-        $this->get(self::PAGE)->assertOk()->assertSee('id="pra-agent-legacy"', false);
+        $this->get(self::PAGE)->assertOk()->assertSee('id="pra-agent-legacy"', false)
+            ->assertSee('data-download-app="legacy"', false)
+            ->assertSee('TaxNest PRA POS Desktop Agent (Legacy 32-bit)');
         Http::assertSentCount(1);
         $this->travel(2)->seconds();
         $this->get(self::DOWNLOAD)->assertRedirect($this->release()['assets'][0]['browser_download_url'])

@@ -20,11 +20,18 @@
             $ov = $reminder ? null : \App\Services\SubscriptionAccessService::overrideReminder($rCompany);
             if ($ov) {
                 $parts = [];
-                $parts[] = $ov['days_left'] <= 0
-                    ? __('pos.trb_ends_today')
-                    : ($ov['days_left'] == 1
-                        ? __('pos.trb_ends_1day', ['date' => $ov['until']])
-                        : __('pos.trb_ends_days', ['date' => $ov['until'], 'days' => $ov['days_left']]));
+                if ($ov['type'] === 'temporary') {
+                    [$date, $time] = explode(' ', $ov['cutoff_pkt']);
+                    $parts[] = $ov['full_day']
+                        ? __('pos.trb_full_day', ['date' => $ov['until']])
+                        : __('pos.trb_exact_cutoff', ['date' => $date, 'time' => $time]);
+                } else {
+                    $parts[] = $ov['days_left'] <= 0
+                        ? __('pos.trb_ends_today')
+                        : ($ov['days_left'] == 1
+                            ? __('pos.trb_ends_1day', ['date' => $ov['until']])
+                            : __('pos.trb_ends_days', ['date' => $ov['until'], 'days' => $ov['days_left']]));
+                }
                 if ($ov['invoices_left'] !== null) {
                     $parts[] = $ov['invoices_left'] <= 0
                         ? __('pos.trb_no_invoices')

@@ -728,8 +728,17 @@ async function refreshTrustedPosScope(ses, origin, confirmedLogin = null, retry 
     // A heartbeat can finish its sync before the first login response. Check
     // the confirmed binding before installing the scope (retryLocation requires
     // no prior scope). A focus/reopen never issues or extends authorization.
-    const initialSync = !retry && eligible && !response.redirected &&
-      Date.parse(lease.expires_at) > Date.now() && retryLocation(a) === 'sale' &&
+    // The first heartbeat may have queued its 30s poll while the dashboard
+    // was waiting for authorization. Advance that poll once on confirmed
+    // success only. Missed-scope retries still require the primary sale page.
+    const initialPage = !retry && eligible && !response.redirected && retryLocation(a);
+    const now = Date.now();
+    const expires = Date.parse(lease.expires_at);
+    const dashboardSync = initialPage === 'dashboard' && lastPositiveCoreHeartbeat?.positive === true &&
+      Number.isFinite(lastPositiveCoreHeartbeat.at_ms) && lastPositiveCoreHeartbeat.at_ms <= now &&
+      now - lastPositiveCoreHeartbeat.at_ms <= 2 * 60 * 1000 && expires <= now + 12 * 3600000;
+    const initialSync = (initialPage === 'sale' || dashboardSync) &&
+      expires > now &&
       heartbeatAllowsCore({...config, deviceUid:a.device}, lastPositiveCoreHeartbeat);
     trustedPosScope = { company_id: String(data.company_id), branch_id: String(data.branch_id),
       user_id: String(data.user_id), webContents: contents, configCompanyId: String(config.companyId || ''),

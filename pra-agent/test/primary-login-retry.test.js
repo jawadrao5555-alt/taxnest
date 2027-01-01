@@ -275,3 +275,79 @@ test('Open POS 1 initial sync respects existing outbox retry floor',async()=>{
  d.response=d.good;await d.visit(d.sale);reopenPrimary(d);
  assert.equal(delay,45000);assert.equal(d.calls.length,1);assert.equal(await d.ready(),false);
 });
+
+// Complete the real scheduler cycle with an empty outbox and a synthetic
+// snapshot response. Do not replace scheduleCoreSync with a readiness flag.
+for (const branch of ['0','7']) for (const cash of [false,true]) {
+ test('delayed dashboard authorization primes POS 1 once, branch '+branch+', cash='+cash,async t=>{
+  const d=coldDesk(), c=d.c, scope=d.lease.scope;
+  const dir=fs.mkdtempSync(require('node:path').join(require('node:os').tmpdir(),'primary-sync-'));
+  t.after(()=>{
+   c.coreRuntime?.domain?.close();c.coreRuntime?.store?.close?.();
+   fs.rmSync(dir,{recursive:true,force:true});
+  });
+  scope.branch_id=branch;d.lease.head_office=branch==='0';
+  if(cash)d.lease.allowed_actions.push('order.settle');
+  d.lease.chain={next_sequence:1,prev_hash:'0'.repeat(64),signing_secret:Buffer.alloc(32,1).toString('base64url')};
+  const {SnapshotSyncClient,canonicalJson}=require('../src/local-core/snapshot-sync');
+  const timers=new Set(), posts=[];
+  Object.assign(c,{fs,app:{getPath:()=>dir},coreTimer:null,SnapshotSyncClient,
+   EventStore:require('../src/local-core/event-store').EventStore,
+   LocalCoreDomain:require('../src/local-core/domain-engine').LocalCoreDomain,
+   CloudSyncClient:require('../src/local-core/cloud-sync').CloudSyncClient,
+   setTimeout(fn,ms){const timer={fn,ms};timers.add(timer);return timer},
+   clearTimeout(timer){timers.delete(timer)},
+   axios:{async post(url,query){
+    posts.push(url);
+    const data={schema:'local-core.snapshot.v1',revision:1,scope,payload:{
+     catalog:{products:[{id:7}]},settings:{permission_version:'1',session_identity:{user_id:scope.user_id,role:'pos_admin'},
+      allowed_actions:['order.hold','order.settle'],billing_scope:'local',pra_reporting_enabled:false,
+      counter_fence:{day:'2026-12-31',requests:{},journal:query.counter_journal}}}};
+    return {data:{...data,hash_algorithm:'sha256',hash:createHash('sha256').update(canonicalJson(data)).digest('hex')}};
+   }}
+  });
+  vm.runInContext(part('function scheduleCoreSync(delay)','function openLocalCoreRuntime')+
+    part('function coreLanDomain(','function coreLanInstance('),c);
+  async function runNow(){
+   assert.equal(timers.size,1);
+   const [timer]=timers;assert.equal(timer.ms,0);timers.delete(timer);await timer.fn();await tick();
+  }
+  let finish;d.response=new Promise(resolve=>{finish=resolve});
+  await d.visit(d.dashboard);d.beat();await runNow();
+  assert.equal([...timers][0].ms,30000);
+  finish(d.good);await tick();await d.visit(d.sale);reopenPrimary(d);
+  assert.equal(await d.ready(),false);
+  await runNow();
+  assert.equal(await d.ready(),true);
+  assert.equal(await d.ready({action:'order.settle'}),cash);
+  assert.equal(await d.ready({company_id:'99'}),false);
+  assert.equal(await d.ready({branch_id:branch==='0'?'7':'0'}),false);
+  assert.equal(d.calls.length,1);
+  assert.deepEqual(posts,[d.cfg.serverUrl+'/v2/snapshot']);
+  assert.equal(c.coreRuntime.store.status().pending_count,0);
+  assert.equal(timers.size,1);assert.equal([...timers][0].ms,30000);
+ });
+}
+
+for (const reason of ['stale','future','overlong','redirected','unregistered','expired','storage','other-page','logout','busy','backoff']) {
+ test('dashboard first sync guard: '+reason,async()=>{
+  const d=desk(), c=d.c;d.beat();await tick();
+  const delays=[], now=Date.now();
+  Object.assign(c,{coreTimer:null,Date:{now:()=>now,parse:Date.parse},setTimeout:(_,ms)=>delays.push(ms)});
+  vm.runInContext(part('function scheduleCoreSync(delay)','function openLocalCoreRuntime'),c);
+  let finish;d.response=new Promise(resolve=>{finish=resolve});await d.visit(d.dashboard);
+  if(reason==='stale') c.lastPositiveCoreHeartbeat.at_ms=now-121000;
+  if(reason==='future') c.lastPositiveCoreHeartbeat.at_ms=now+60000;
+  if(reason==='overlong') d.lease.expires_at=new Date(now+13*3600000).toISOString();
+  if(reason==='unregistered') c.lastPositiveCoreHeartbeat.local_core.device_registered=false;
+  if(reason==='expired') d.lease.expires_at=new Date(0).toISOString();
+  if(reason==='storage') d.runtime.store.readOnly=true;
+  if(reason==='other-page') d.url=d.dashboard+'/nested';
+  if(reason==='logout') await d.visit('https://counter.invalid/pos/logout');
+  if(reason==='busy') d.runtime.syncing=true;
+  if(reason==='backoff') d.runtime.retryAt=now+47000;
+  finish({...d.good,redirected:reason==='redirected'});await tick();
+  assert.deepEqual(delays,reason==='backoff'?[47000]:[]);
+  assert.equal(d.calls.length,1);
+ });
+}

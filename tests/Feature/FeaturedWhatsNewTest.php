@@ -702,4 +702,120 @@ class FeaturedWhatsNewTest extends TestCase
         $this->get('/pos/my-profile')->assertOk()->assertSee('data-tn-auto-popup="'.$fresh->id.'"', false);
         $this->assertSame(0, AppUpdateSeen::count());
     }
+
+    private function noticeFilters(): void
+    {
+        Schema::create('admin_users', function (Blueprint $t) {
+            $t->id(); $t->string('name'); $t->string('email'); $t->string('password');
+            $t->string('role'); $t->rememberToken(); $t->timestamps();
+        });
+        Schema::create('sessions', function (Blueprint $t) {
+            $t->string('id')->primary(); $t->foreignId('user_id')->nullable();
+            $t->string('ip_address', 45)->nullable(); $t->text('user_agent')->nullable();
+            $t->longText('payload'); $t->integer('last_activity');
+        });
+        Schema::create('pos_agent_devices', function (Blueprint $t) {
+            $t->id(); $t->unsignedBigInteger('company_id'); $t->string('device_uid'); $t->string('agent_version');
+        });
+        Schema::create('agent_core_scope_leases', function (Blueprint $t) {
+            $t->id(); $t->unsignedBigInteger('company_id'); $t->string('device_uid');
+            $t->unsignedBigInteger('user_id'); $t->unsignedBigInteger('branch_id');
+            $t->timestamp('revoked_at')->nullable(); $t->timestamp('expires_at');
+        });
+        (require database_path('migrations/2027_01_01_220128_add_notice_recipient_filters.php'))->up();
+        foreach (['new' => '1.13.74', 'old' => '7.1.2', 'fallback' => '1.0.0', 'late' => '1.13.74'] as $uid => $version) {
+            $key = ['company_id' => $this->posCompanyId, 'device_uid' => $uid];
+            DB::table('pos_agent_devices')->insert($key + [
+                'agent_version' => $version, 'notice_version_at' => $uid === 'late' ? now()->subMinutes(2) : now(),
+            ]);
+            DB::table('agent_core_scope_leases')->insert($key + [
+                'user_id' => $this->posAdminId, 'branch_id' => 0, 'expires_at' => now()->addHour(),
+            ]);
+        }
+    }
+
+    public function test_preview_and_publish_recheck_fresh_scoped_counters_and_reminders(): void
+    {
+        $this->noticeFilters();
+        $this->actingAs(\App\Models\AdminUser::create([
+            'name' => 'Release', 'email' => 'release@example.test', 'password' => bcrypt('fiction'), 'role' => 'super_admin',
+        ]), 'admin');
+        $url = '/admin/app-updates';
+        $data = ['audience' => 'pos', 'audience_family' => 'all', 'audience_scope' => 'all',
+            'windows_channel' => 'modern', 'recipient_role' => 'company_admin',
+            'title' => 'Counter help', 'points_text' => 'Open help for guidance.'];
+        foreach (['modern','legacy'] as $channel) {
+            $this->postJson("$url/audience-preview", ['windows_channel' => $channel] + $data)
+                ->assertOk()->assertJsonPath('count', 1)->assertJsonPath('products.pra', 1)
+                ->assertJsonPath('counters.mixed', 1)->assertJsonPath('counters.unknown', 1)->assertJsonPath('counters.stale', 1);
+        }
+        $this->postJson("$url/audience-preview", ['audience' => 'all', 'windows_channel' => 'any'] + $data)
+            ->assertOk()->assertJsonPath('count', 2)->assertJsonPath('products.di', 0);
+        $this->postJson("$url/audience-preview", ['audience' => 'fbr_pos'] + $data)->assertUnprocessable();
+        $this->postJson("$url/audience-preview", ['audience' => 'di', 'windows_channel' => 'any'] + $data)->assertUnprocessable();
+        $this->postJson($url, $data)->assertRedirect();
+        $notice = AppUpdate::sole();
+        $this->postJson("$url/$notice->id/reannounce")->assertRedirect();
+        $copy = AppUpdate::where('announcement_parent_id', $notice->id)->sole();
+        $this->assertSame('modern', $copy->windows_channel);
+        $this->assertSame('company_admin', $copy->recipient_role);
+        $this->assertFalse((bool) $copy->popup_on_publish);
+        $this->postJson("$url/$notice->id/toggle")->assertRedirect();
+        DB::table('agent_core_scope_leases')->where('device_uid', 'new')->update(['revoked_at' => now()]);
+        $this->postJson("$url/audience-preview", $data)->assertOk()->assertJsonPath('count', 0)->assertJsonPath('counters.unbound', 1);
+        foreach ([$url, "$url/$notice->id/update", "$url/$notice->id/toggle", "$url/$notice->id/reannounce"] as $target) {
+            $this->postJson($target, $data)->assertUnprocessable();
+        }
+        $this->assertFalse((bool) $notice->fresh()->is_published);
+        $this->assertSame(2, AppUpdate::count());
+    }
+
+    public function test_same_company_role_and_counter_filters_apply_to_history_popup_details_and_reads(): void
+    {
+        $existing = $this->makeUpdate('Original shared', 'all', false);
+        $oldKey = $existing->contentKey();
+        $this->noticeFilters();
+        $this->assertSame($oldKey, $existing->fresh()->contentKey());
+        $create = fn ($title, $channel) => AppUpdate::create([
+            'title' => $title, 'points' => ['Fictional point'], 'audience' => 'pos', 'is_published' => true,
+            'recipient_role' => 'company_admin', 'windows_channel' => $channel,
+        ]);
+        $general = $create('Admin only', 'any');
+        $modern = $create('Modern only', 'modern');
+        $legacy = $create('Legacy only', 'legacy');
+        $this->makeUpdate('Separate DI', 'di', false);
+        $url = 'https://localhost/pos/whats-new';
+        $this->actingAs(User::findOrFail($this->cashierId), 'pos')->getJson("$url/history")->assertForbidden();
+        $manager = User::findOrFail($this->cashierId);
+        $manager->pos_role = 'pos_manager';
+        $this->actingAs($manager, 'pos')->get("$url/history")->assertOk()->assertSee('Original shared')->assertDontSee('Admin only');
+        $this->postJson("$url/seen", ['update_id' => $general->id])->assertNotFound();
+        $this->actingAs(User::findOrFail($this->posAdminId), 'pos');
+        $headers = ['X-Notice-Context' => "pra:{$this->posAdminId}:{$this->posCompanyId}:1"];
+        $this->getJson("$url/history?bell=live", $headers)->assertOk()->assertJsonPath('unread', [$general->id, $existing->id]);
+        foreach (['new' => $modern, 'old' => $legacy, 'late' => null, 'fallback' => null, 'missing' => null] as $uid => $match) {
+            $this->withSession([auth('pos')->getName() => $this->posAdminId, 'desktop_counter_resume_scope' => [
+                'company_id' => (string) $this->posCompanyId, 'user_id' => (string) $this->posAdminId,
+                'branch_id' => '0', 'selection' => session('active_branch_id'), 'device_id' => $uid,
+            ]]);
+            $ids = [$general->id, $existing->id];
+            if ($match) array_unshift($ids, $match->id);
+            $response = $this->getJson("$url/history?bell=live", $headers)->assertOk()
+                ->assertJsonPath('unread', $ids)->assertJsonPath('popup', $ids[0]);
+            $history = $this->get("$url/history")->assertOk()->assertDontSee('Separate DI');
+            foreach ([$modern, $legacy] as $item) {
+                if ($item === $match) {
+                    $history->assertSee($item->title);
+                    $this->assertStringContainsString($item->title, $response->json('details'));
+                } else {
+                    $history->assertDontSee($item->title);
+                    $this->assertStringNotContainsString($item->title, $response->json('details'));
+                    $this->postJson("$url/seen", ['update_id' => $item->id])->assertNotFound();
+                }
+            }
+        }
+        $this->assertSame(0, AppUpdateSeen::count());
+        $this->postJson("$url/seen", ['update_id' => $general->id])->assertOk();
+        $this->getJson("$url/history?bell=live", $headers)->assertJsonPath('unread', [$existing->id]);
+    }
 }

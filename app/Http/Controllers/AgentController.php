@@ -195,6 +195,13 @@ class AgentController extends Controller
                 $attrs['name'] = mb_substr($pcName, 0, 60);
             }
             $previous = \App\Models\PosAgentDevice::where('company_id', $company->id)->where('device_uid', $uid)->first();
+            // Printer polling also touches last_seen_at. Only a versioned heartbeat
+            // with the exact registered counter identity proves fresh channel evidence.
+            if (($heartbeat || isset($attrs['agent_version'])) && Schema::hasColumn('pos_agent_devices', 'notice_version_at')) {
+                $attrs['notice_version_at'] = $heartbeat && (!$previous || $previous->device_uid === $uid)
+                    && is_string($request->input('version')) && isset($attrs['agent_version'])
+                    && $request->input('version') === $attrs['agent_version'] ? now() : null;
+            }
             if ($heartbeat && (! $previous || $previous->device_uid === $uid)
                 && Schema::hasColumn('pos_agent_devices', 'counter_observations')) {
                 $attrs['counter_observations'] = CounterObservations::heartbeat($request, $previous?->counter_observations ?? []);

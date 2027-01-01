@@ -128,3 +128,69 @@ test('five names suffice for larger audiences and distinct companies may share n
         assert.equal(s.result.textContent.endsWith('…'), count > 5);
     }
 });
+
+const updates = readFileSync(new URL('../../resources/views/admin/app-updates.blade.php', import.meta.url), 'utf8');
+function updateScreen(prefix) {
+    const elements = {};
+    const element = key => elements[key] ??= {
+        disabled: true, value: 'pos', classList: {toggle() {}},
+        addEventListener(event, handler) { this[event] = handler; },
+        closest() { return element(key + 'form'); },
+        querySelector(name) { return element(key + name); },
+    };
+    const get = part => element('[data-audience-' + part + '="' + prefix + '"]');
+    const fields = {audience:'pos', audience_scope:'all', audience_family:'all',
+        recipient_role:'company_admin', windows_channel:'modern', points_text:'private draft'};
+    const trigger = get('check');
+    const form = trigger.closest();
+    const requests = [];
+    class Data extends URLSearchParams {
+        constructor(input) { super(input ? fields : undefined); }
+    }
+    vm.runInNewContext(updates.slice(updates.indexOf('var audienceVersions'), updates.indexOf('// Task 1585: "Which shops"')), {
+        document:{querySelector:element, getElementById:element}, FormData:Data,
+        fetch:(url, options) => new Promise(resolve => requests.push({resolve, url, options})),
+    });
+    return {fields, form, requests, button:get('submit'), result:get('result'), check(response) {
+        const promise = trigger.click();
+        requests.at(-1).resolve(response);
+        return promise;
+    }, trigger};
+}
+
+for (const prefix of ['add', 'edit']) {
+    test(prefix + ' POS preview handles upstream HTML, retries explicitly and never submits', async () => {
+        const s = updateScreen(prefix);
+        await s.check({ok:false, json:async () => JSON.parse('<html>')});
+        assert.match(s.result.textContent, /Retry Check recipients/);
+        assert.equal(s.button.disabled, true);
+        assert.equal(s.requests.length, 1);
+        assert.equal(s.requests[0].options.body.has('points_text'), false);
+        const result = {count:1, examples:['Example'], products:{pra:1, fbr:0, di:0},
+            counters:{mixed:1, unknown:0, stale:0, unbound:0}, filters:{recipient_role:'company_admin', windows_channel:'modern'}};
+        const good = {ok:true, json:async () => result};
+        await s.check(good);
+        assert.equal(s.button.disabled, false);
+        assert.match(s.result.textContent, /mixed channels: 1/);
+        let blocked = false;
+        s.form.submit({preventDefault:() => {blocked=true;}});
+        assert.equal(blocked, false);
+        s.fields.windows_channel = 'legacy';
+        s.form.submit({preventDefault:() => {blocked=true;}});
+        assert.equal(blocked, true);
+        await s.check(good);
+        assert.equal(s.button.disabled, true);
+        s.fields.windows_channel = 'modern';
+        const stale = s.trigger.click();
+        s.form.change({target:{name:'recipient_role'}});
+        s.requests.at(-1).resolve(good);
+        await stale;
+        assert.equal(s.button.disabled, true);
+        for (const data of [{...result, count:0}, {...result, products:{pra:0, fbr:0, di:1}},
+            {...result, examples:[]}, {...result, counters:null}, {...result, count:0, examples:[], products:{pra:0,fbr:0,di:0}}]) {
+            await s.check({ok:true, json:async () => data});
+            assert.equal(s.button.disabled, true);
+        }
+        assert.ok(s.requests.every(r => r.url === '/admin/app-updates/audience-preview'));
+    });
+}

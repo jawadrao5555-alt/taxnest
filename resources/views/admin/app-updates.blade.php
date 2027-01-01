@@ -140,6 +140,9 @@
                                         </span>
                                         <span class="mt-1 block px-2 py-1 rounded-full text-[10px] font-semibold text-center {{ $upd->audience === 'fbr_pos' ? 'bg-blue-100 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300' : ($upd->audience === 'all' ? 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/30 dark:text-indigo-300' : 'bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-300') }}">
                                             {{ ['pos' => 'PRA POS', 'fbr_pos' => 'FBR POS', 'di' => 'Digital Invoicing', 'all' => 'PRA + FBR'][$upd->audience] ?? 'Unknown audience' }}
+                                    @if($upd->recipient_role === 'company_admin') · Company Admin only @endif
+                                    @if($upd->windows_channel === 'modern') · Modern 64-bit @endif
+                                    @if($upd->windows_channel === 'legacy') · Legacy 32-bit @endif
                                         </span>
                                         <span class="mt-1 block px-2 py-1 rounded-full text-[10px] font-semibold text-center bg-teal-100 text-teal-700 dark:bg-teal-900/30 dark:text-teal-300">
                                             {{ \App\Support\PosVocabulary::audienceOptions()[$upd->audience_family] ?? \App\Support\PosVocabulary::audienceOptions()['all'] }}
@@ -184,7 +187,7 @@
                                         @if($canManageRelease)
                                         <div class="flex items-center gap-1.5 flex-wrap">
                                             <button type="button"
-                                                onclick='openEditModal(@json($upd->id), @json($upd->title), @json(implode("\n", $upd->points ?? [])), @json($upd->image_path ? asset("storage/" . $upd->image_path) : null), @json($upd->audience), @json((bool) ($upd->is_featured ?? false)), @json($upd->type), @json(array_values((array) ($upd->target_categories ?? []))), @json($upd->audience_family))'
+                                                onclick='openEditModal(@json($upd->id), @json($upd->title), @json(implode("\n", $upd->points ?? [])), @json($upd->image_path ? asset("storage/" . $upd->image_path) : null), @json($upd->audience), @json((bool) ($upd->is_featured ?? false)), @json($upd->type), @json(array_values((array) ($upd->target_categories ?? []))), @json($upd->audience_family), @json($upd->recipient_role ?? "eligible"), @json($upd->windows_channel ?? "any"))'
                                                 class="px-2.5 py-1.5 rounded-lg text-xs font-medium bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-200">Edit</button>
                                             @php $updExpired = $upd->created_at->lt(now()->subDays(\App\Models\AppUpdate::LIVE_DAYS)); @endphp
                                             <form method="POST" action="/admin/app-updates/{{ $upd->id }}/toggle" class="inline"
@@ -267,6 +270,7 @@
                     </select>
                 </div>
                 @include('admin.partials.elaan-audience-guidance', ['prefix' => 'add'])
+                    @include('admin.partials.notice-recipients', ['prefix' => 'add'])
                 @include('admin.partials.elaan-categories', ['prefix' => 'add'])
                 <div>
                     <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Audience family</label>
@@ -332,6 +336,7 @@
                     </select>
                 </div>
                 @include('admin.partials.elaan-audience-guidance', ['prefix' => 'edit'])
+                    @include('admin.partials.notice-recipients', ['prefix' => 'edit'])
                 @include('admin.partials.elaan-categories', ['prefix' => 'edit'])
                 <div>
                     <label class="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">Audience family</label>
@@ -397,9 +402,24 @@
                 if (reset) confirm.checked = false;
             }
             audience.addEventListener('change', () => syncSharedConfirmation(true));
-            form.addEventListener('reset', () => queueMicrotask(() => syncSharedConfirmation(true)));
+            const fields = ['audience', 'audience_family', 'audience_scope', 'target_categories[]', 'recipient_role', 'windows_channel'];
+            const payload = () => {
+                const data = new FormData();
+                for (const [key, value] of new FormData(form)) {
+                    if (fields.includes(key) || key === '_token') data.append(key, value);
+                }
+                return data;
+            };
+            let approved;
+            form.addEventListener('reset', () => { resetAudienceCheck(prefix); queueMicrotask(() => syncSharedConfirmation(true)); });
+            form.addEventListener('submit', event => {
+                if (document.querySelector('[data-audience-submit="' + prefix + '"]').disabled || approved !== JSON.stringify([...payload()])) {
+                    event.preventDefault();
+                    resetAudienceCheck(prefix);
+                }
+            });
             form.addEventListener('change', function (event) {
-                if (['audience', 'audience_family', 'audience_scope', 'target_categories[]'].includes(event.target.name)) {
+                if (fields.includes(event.target.name)) {
                     resetAudienceCheck(prefix);
                 }
             });
@@ -410,20 +430,42 @@
                 var result = document.querySelector('[data-audience-result="' + prefix + '"]');
                 result.textContent = 'Checking recipients…';
                 try {
+                    const body = payload();
+                    const signature = JSON.stringify([...body]);
                     var response = await fetch('/admin/app-updates/audience-preview', {
-                        method: 'POST', body: new FormData(form), headers: { 'Accept': 'application/json' }
+                        method: 'POST', body, headers: { 'Accept': 'application/json' }
                     });
                     var data = await response.json();
                     if (version !== audienceVersions[prefix]) return;
-                    if (!response.ok) throw new Error(Object.values(data.errors || {}).flat().join(' ') || 'Preview unavailable.');
+                    if (signature !== JSON.stringify([...payload()])) return resetAudienceCheck(prefix);
+                    if (response.status === 422 && data?.errors) {
+                        result.textContent = Object.values(data.errors).flat().join(' ') + ' Check recipients again.';
+                        return;
+                    }
+                    const count = n => Number.isSafeInteger(n) && n >= 0;
+                    const panels = ['pra', 'fbr', 'di'];
+                    const selected = {pos:'pra',fbr_pos:'fbr',di:'di'}[audience.value];
+                    if (!response.ok || !count(data?.count)
+                        || data.filters?.recipient_role !== body.get('recipient_role')
+                        || data.filters?.windows_channel !== body.get('windows_channel')
+                        || !panels.every(p => count(data.products?.[p]) && (!data.products[p] || (selected ? p === selected : p !== 'di')))
+                        || panels.reduce((n,p) => n + data.products[p], 0) !== data.count
+                        || !Array.isArray(data.examples) || data.examples.length !== Math.min(5, data.count)
+                        || !data.examples.every(name => typeof name === 'string')
+                        || (body.get('windows_channel') !== 'any' && !['mixed','unknown','stale','unbound'].every(k => count(data.counters?.[k])))) throw new Error();
                     const breakdown = Object.entries({ pra: 'PRA POS', fbr: 'FBR POS', di: 'Digital Invoicing' })
                         .filter(([panel]) => audience.value === 'all' ? panel !== 'di' : panel === ({pos:'pra',fbr_pos:'fbr',di:'di'}[audience.value]))
                         .map(([panel, label]) => label + ': ' + data.products[panel]).join(' · ');
-                    result.textContent = breakdown + ' — ' + data.count + ' companies: ' + (data.examples.length ? data.examples.join(', ') : 'none') + (data.count > 5 ? '…' : '');
+                    result.textContent = breakdown + ' — ' + data.count + ' candidate companies: ' + (data.examples.length ? data.examples.join(', ') : 'none') + (data.count > 5 ? '…' : '');
+                    if (data.counters) {
+                        const c = data.counters;
+                        result.textContent += ' · Companies with mixed channels: ' + c.mixed + ', unknown: ' + c.unknown + ', stale: ' + c.stale + ', no matching lease: ' + c.unbound + ' (may overlap). Only fresh, enrolled matching sessions receive this notice.';
+                    }
+                    approved = signature;
                     document.querySelector('[data-audience-submit="' + prefix + '"]').disabled = data.count === 0;
                 } catch (error) {
                     if (version !== audienceVersions[prefix]) return;
-                    result.textContent = error.message;
+                    result.textContent = 'Preview temporarily unavailable. Retry Check recipients. Nothing was submitted.';
                 }
             });
         });
@@ -483,6 +525,7 @@
             });
             box.querySelectorAll('[data-elaan-pick]').forEach(function (btn) {
                 btn.addEventListener('click', function () {
+                    resetAudienceCheck(prefix);
                     var keys = (btn.getAttribute('data-elaan-pick') || '').split(',');
                     box.querySelector('[data-elaan-scope="cats"]').checked = true;
                     box.querySelector('[data-elaan-catbox]').classList.remove('hidden');
@@ -503,7 +546,9 @@
             }
         });
 
-        function openEditModal(id, title, pointsText, imageUrl, audience, isFeatured, type, categories, audienceFamily) {
+        function openEditModal(id, title, pointsText, imageUrl, audience, isFeatured, type, categories, audienceFamily, role, channel) {
+            document.getElementById('editRecipientRole').value = role;
+            document.getElementById('editWindowsChannel').value = channel;
             resetAudienceCheck('edit');
             document.getElementById('editUpdateForm').action = '/admin/app-updates/' + id + '/update';
             document.getElementById('editTitle').value = title;

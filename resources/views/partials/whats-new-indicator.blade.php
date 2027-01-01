@@ -21,6 +21,29 @@
         [data-notice-indicator] [data-notice-headline] { display: block; }
     }
     @media (max-width: 639px) {
+        /* The mobile FBR management bar also carries mandatory lock/exit
+           controls. Keep the count inside the bell footprint on that bar. */
+        [data-tn-topnav="fbr"].tn-impersonated-header [data-notice-indicator] {
+            display: none;
+        }
+        [data-tn-topnav="fbr"].tn-impersonated-header [data-tn-topnav-control="notification"] [x-text="unseen"] {
+            position: absolute;
+            top: 0;
+            right: 0;
+            clip: auto;
+            width: auto;
+            min-width: 17px;
+            height: 17px;
+            margin: 0;
+            padding-inline: 3px;
+            border-radius: 9px;
+            font-size: 11px;
+            font-weight: bold;
+            line-height: 17px;
+            background: #ffda73;
+            color: #291800;
+            pointer-events: none;
+        }
         [data-notice-bell] [data-notice-indicator] {
             max-width: min(19vw, 74px);
             font-size: 11px;

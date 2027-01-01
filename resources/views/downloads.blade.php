@@ -40,10 +40,10 @@
     <link rel="icon" type="image/svg+xml" href="/images/brand/taxnest-mark.svg">
     <link rel="icon" type="image/x-icon" href="/favicon.ico">
     <title>Downloads — TaxNest</title>
-    <meta name="description" content="Download the TaxNest PRA POS Desktop Agent for Windows, the TaxNest POS app for Android, and the TaxNest Rider app — everything you need to run TaxNest on your devices.">
+    <meta name="description" content="Download TaxNest PRA POS Desktop Agent for Windows and Android apps for PRA POS, FBR POS, Digital Invoices, Waiter, Rider, Caller and Caller+.">
     @include('partials.meta-og', [
         'ogTitle'       => 'Downloads — TaxNest',
-        'ogDescription' => 'Download the TaxNest PRA POS Desktop Agent for Windows, the TaxNest POS app for Android, and the TaxNest Rider app — everything you need to run TaxNest on your devices.',
+        'ogDescription' => 'Download TaxNest PRA POS Desktop Agent for Windows and Android apps for PRA POS, FBR POS, Digital Invoices, Waiter, Rider, Caller and Caller+.',
         'ogUrl'         => 'https://taxnest.pk/download',
     ])
     <link rel="canonical" href="https://taxnest.pk/download">
@@ -55,6 +55,13 @@
         body { font-family:'Inter',system-ui,-apple-system,sans-serif; background:var(--paper); color:var(--ink); -webkit-font-smoothing:antialiased; }
         h1,h2,h3,.font-serif { font-family:'Playfair Display',serif; }
         [x-cloak]{display:none!important;}
+        [data-download-app] { display:flex; align-items:center; gap:10px; min-width:0; line-height:1.3; overflow-wrap:anywhere; }
+        [data-download-app] svg { box-sizing:border-box; width:34px; height:34px; flex:none; padding:7px; border-radius:10px; background:#edf5f5; }
+        [data-download-app="pos"] svg, [data-download-app="waiter"] svg { background:#fff5da; color:#926211; }
+        [data-download-app="di"] svg, [data-download-app="fbrpos"] svg { background:#e8f7f0; color:#127452; }
+        [data-download-app="caller"] svg, [data-download-app="caller_plus"] svg { background:#eaf6ff; color:#03689b; }
+        [data-download-meta] { margin:8px 0 12px; color:#526473; letter-spacing:.04em; line-height:1.5; overflow-wrap:anywhere; }
+        [data-phone-name] { display:block; font-size:13px; line-height:1.5; color:#365865; margin-bottom:10px; }
         .grid-dark { background-image:linear-gradient(rgba(255,255,255,0.03) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,0.03) 1px,transparent 1px); background-size:40px 40px; }
     </style>
 </head>
@@ -92,14 +99,14 @@
 
                 <!-- Desktop Agent (Windows) -->
                 <div class="bg-white rounded-xl border border-gray-200 shadow-sm p-6 flex flex-col">
-                    <div class="w-11 h-11 rounded-lg bg-[#0A4D5C]/10 flex items-center justify-center mb-4">
-                        <svg class="w-6 h-6 text-[#0A4D5C]" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/></svg>
-                    </div>
                     <div class="flex items-center gap-2 mb-1">
-                        <h3 class="font-serif text-lg text-[#052730]">TaxNest PRA POS Desktop Agent</h3>
+                        <h3 data-download-app="windows" class="font-serif text-lg text-[#052730]">
+                            <svg aria-hidden="true" focusable="false" class="w-6 h-6 text-[#0A4D5C]" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z"/></svg>
+                            <span>TaxNest PRA POS Desktop Agent</span>
+                        </h3>
                     </div>
-                    <p class="text-xs font-semibold uppercase tracking-widest text-gray-400 mb-3">Windows 10 / 11{{ $agentTag ? ' · ' . $agentTag : '' }}</p>
-                    <p class="text-sm text-gray-500 leading-relaxed flex-1">Silent thermal receipt &amp; KOT printing, offline billing, PRA fiscal-device support and the full-screen TaxNest PRA POS desktop shell — install once on your counter PC.</p>
+                    <p data-download-meta class="text-xs font-semibold uppercase tracking-widest text-gray-400 mb-3">Windows 10 / 11{{ $agentTag ? ' · ' . $agentTag : '' }}</p>
+                    <p class="text-sm text-gray-500 leading-relaxed flex-1">Install TaxNest PRA Agent on your counter PC for silent receipt and KOT printing, offline billing, PRA fiscal devices and full-screen POS.</p>
                     <div class="mt-5 space-y-2">
                         @if($agentAvailable && $exeAsset)
                         <a href="{{ route('public.agent.download', ['type' => 'exe']) }}" class="block text-center bg-[#0A4D5C] hover:bg-[#083D49] text-white text-sm font-semibold px-4 py-3 rounded-lg transition-colors">
@@ -118,8 +125,11 @@
 
                 @if($legacyAgent = \App\Support\LegacyPraAgentDownload::current())
                 <div id="pra-agent-legacy" class="bg-white rounded-xl border border-gray-200 shadow-sm p-6 flex flex-col">
-                    <h3 class="font-serif text-lg text-[#052730] mb-1">TaxNest PRA POS Desktop Agent (Legacy 32-bit)</h3>
-                    <p class="text-xs font-semibold text-gray-600 mb-3">Windows 7 SP1 / 8 / 8.1 · v{{ $legacyAgent['version'] }}</p>
+                    <h3 data-download-app="legacy" class="font-serif text-lg text-[#052730] mb-1">
+                        <svg aria-hidden="true" focusable="false" class="w-6 h-6 text-[#0A4D5C]" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M3 4h18v14H3zM8 21h8M12 18v3M6 15h12M16 7h2"/></svg>
+                        <span>TaxNest PRA POS Desktop Agent (Legacy 32-bit)</span>
+                    </h3>
+                    <p data-download-meta class="text-xs font-semibold text-gray-600 mb-3">Windows 7 SP1 / 8 / 8.1 · v{{ $legacyAgent['version'] }}</p>
                     <p class="text-sm text-gray-500 leading-relaxed flex-1">Online billing and silent thermal printing for older Windows counters.</p>
                     <a href="{{ route('public.agent.download', ['type' => 'legacy-x86']) }}" class="mt-5 block text-center bg-[#0A4D5C] hover:bg-[#083D49] text-white text-sm font-semibold px-4 py-3 rounded-lg">Download 32-bit installer</a>
                 </div>
@@ -127,11 +137,14 @@
 
                 @if($posApkVisible)
                 <div class="bg-white rounded-xl border border-gray-200 shadow-sm p-6 flex flex-col">
-                    <div class="w-11 h-11 rounded-lg bg-[#E7BF3B]/20 flex items-center justify-center mb-4">
-                        <svg class="w-6 h-6 text-[#B8912A]" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z"/></svg>
-                    </div>
-                    <h3 class="font-serif text-lg text-[#052730] mb-1">TaxNest PRA POS</h3>
-                    <p class="text-xs font-semibold uppercase tracking-widest text-gray-400 mb-3">Android 7+{{ $cards['pos']['version'] ? ' · v' . $cards['pos']['version'] : '' }} · APK · {{ $fmtMb(filesize($cards['pos']['path'])) }}</p>
+                    <h3 data-download-app="pos" class="font-serif text-lg text-[#052730] mb-1">
+                        <svg aria-hidden="true" focusable="false" class="w-6 h-6 text-[#B8912A]" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M12 18h.01M8 21h8a2 2 0 002-2V5a2 2 0 00-2-2H8a2 2 0 00-2 2v14a2 2 0 002 2z"/></svg>
+                        <span>TaxNest PRA POS</span>
+                    </h3>
+                    <p data-download-meta class="text-xs font-semibold uppercase tracking-widest text-gray-400 mb-3">Android 7+ · APK{{ $cards['pos']['version'] ? ' · v' . $cards['pos']['version'] : '' }} · {{ $fmtMb(filesize($cards['pos']['path'])) }}</p>
+                    @if($cards['pos']['version'] === '1.2.0')
+                        <span data-phone-name>On your phone: <strong>TaxNest POS</strong></span>
+                    @endif
                     <p class="text-sm text-gray-500 leading-relaxed flex-1">Your complete POS panel on mobile — every team member signs in with their normal login (owner, admin, cashier, waiter, rider) and sees exactly their own screens.</p>
                     <div class="mt-5">
                         <a href="{{ \App\Support\TaxNestDownloads::apk('downloads/taxnest-pos.apk').$androidDownloadSuffix }}" class="block text-center bg-[#0A4D5C] hover:bg-[#083D49] text-white text-sm font-semibold px-4 py-3 rounded-lg transition-colors">Download APK</a>
@@ -141,8 +154,11 @@
                 @endif
                 @if($fbrPosApkVisible)
             <div class="bg-white rounded-xl border border-gray-200 shadow-sm p-6 flex flex-col">
-                <h3 class="font-serif text-lg text-[#052730] mb-1">TaxNest FBR POS</h3>
-                <p class="text-xs font-semibold uppercase tracking-widest text-gray-400 mb-3">Android 7+ · APK · v{{ $fbrPosApkVersion }} · {{ $fmtMb(filesize($fbrPosApkPath)) }}</p>
+                <h3 data-download-app="fbrpos" class="font-serif text-lg text-[#052730] mb-1">
+                    <svg aria-hidden="true" focusable="false" class="w-6 h-6 text-emerald-600" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M5 21V3l3 2 4-2 4 2 3-2v18l-3-2-4 2-4-2-3 2ZM9 9h6m-6 4h3m3 0h.1"/></svg>
+                    <span>TaxNest FBR POS</span>
+                </h3>
+                <p data-download-meta class="text-xs font-semibold uppercase tracking-widest text-gray-400 mb-3">Android 7+ · APK{{ $fbrPosApkVersion ? ' · v' . $fbrPosApkVersion : '' }} · {{ $fmtMb(filesize($fbrPosApkPath)) }}</p>
                 <p class="text-sm text-gray-500 leading-relaxed flex-1">Standalone FBR POS for retail billing, stock and sales reports.</p>
                 <div class="mt-4">
                     <a href="{{ \App\Support\TaxNestDownloads::apk('downloads/taxnest-fbr-pos.apk').$androidDownloadSuffix }}" class="block text-center bg-[#0A4D5C] hover:bg-[#083D49] text-white text-sm font-semibold px-4 py-3 rounded-lg transition-colors">Download APK</a>
@@ -152,11 +168,14 @@
 
             @if($diApkVisible)
                 <div class="bg-white rounded-xl border border-gray-200 shadow-sm p-6 flex flex-col">
-                    <div class="w-11 h-11 rounded-lg bg-emerald-50 flex items-center justify-center mb-4">
-                        <svg class="w-6 h-6 text-emerald-600" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
-                    </div>
-                    <h3 class="font-serif text-lg text-[#052730] mb-1">TaxNest Digital Invoices</h3>
-                    <p class="text-xs font-semibold uppercase tracking-widest text-gray-400 mb-3">Android 7+ · APK · {{ $fmtMb(filesize($cards['di']['path'])) }}{{ $cards['di']['version'] ? ' · v' . $cards['di']['version'] : '' }}</p>
+                    <h3 data-download-app="di" class="font-serif text-lg text-[#052730] mb-1">
+                        <svg aria-hidden="true" focusable="false" class="w-6 h-6 text-emerald-600" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/></svg>
+                        <span>TaxNest Digital Invoices</span>
+                    </h3>
+                    <p data-download-meta class="text-xs font-semibold uppercase tracking-widest text-gray-400 mb-3">Android 7+ · APK{{ $cards['di']['version'] ? ' · v' . $cards['di']['version'] : '' }} · {{ $fmtMb(filesize($cards['di']['path'])) }}</p>
+                    @if($cards['di']['version'] === '1.0.3')
+                        <span data-phone-name>On your phone: <strong>TaxNest DI</strong></span>
+                    @endif
                     <p class="text-sm text-gray-500 leading-relaxed flex-1">Your complete Digital Invoicing panel on mobile — create FBR invoices, track compliance, manage customers and download PDFs, all from your phone. </p>
                     <div class="mt-5">
                         <a href="{{ \App\Support\TaxNestDownloads::apk('downloads/taxnest-di.apk').$androidDownloadSuffix }}" class="block text-center bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold px-4 py-3 rounded-lg transition-colors">Download APK</a>
@@ -167,11 +186,12 @@
                 <!-- Waiter App (Android) — only shown when waiter_app_latest_version is set + APK exists (Task #463) -->
                 @if($waiterApkVisible)
                 <div class="bg-white rounded-xl border border-gray-200 shadow-sm p-6 flex flex-col">
-                    <div class="w-11 h-11 rounded-lg bg-amber-50 flex items-center justify-center mb-4">
-                        <svg class="w-6 h-6 text-amber-600" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/></svg>
-                    </div>
-                    <h3 class="font-serif text-lg text-[#052730] mb-1">TaxNest Waiter</h3>
-                    <p class="text-xs font-semibold uppercase tracking-widest text-gray-400 mb-3">Android 7+ · APK · {{ $fmtMb(filesize($cards['waiter']['path'])) }}{{ $cards['waiter']['version'] ? ' · v' . $cards['waiter']['version'] : '' }}</p>
+                    <h3 data-download-app="waiter" class="font-serif text-lg text-[#052730] mb-1">
+                        <svg aria-hidden="true" focusable="false" class="w-6 h-6 text-amber-600" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M9 5H7a2 2 0 00-2 2v12a2 2 0 002 2h10a2 2 0 002-2V7a2 2 0 00-2-2h-2M9 5a2 2 0 002 2h2a2 2 0 002-2M9 5a2 2 0 012-2h2a2 2 0 012 2m-6 9l2 2 4-4"/></svg>
+                        <span>TaxNest Waiter</span>
+                    </h3>
+                    <p data-download-meta class="text-xs font-semibold uppercase tracking-widest text-gray-400 mb-3">Android 7+ · APK{{ $cards['waiter']['version'] ? ' · v' . $cards['waiter']['version'] : '' }} · {{ $fmtMb(filesize($cards['waiter']['path'])) }}</p>
+                    <span data-phone-name>Also known as <bdi lang="ur" dir="rtl">ٹیکس نیسٹ ویٹر</bdi></span>
                     <p class="text-sm text-gray-500 leading-relaxed flex-1">For restaurant waiters — take table orders on the phone, send them straight to the kitchen and keep an eye on order status without leaving the floor.</p>
                     <div class="mt-5">
                         <a href="{{ \App\Support\TaxNestDownloads::apk('downloads/taxnest-waiter.apk').$androidDownloadSuffix }}" class="block text-center bg-amber-600 hover:bg-amber-700 text-white text-sm font-semibold px-4 py-3 rounded-lg transition-colors">Download APK</a>
@@ -182,14 +202,17 @@
                 <!-- TaxNest Caller ID App (Android) — only shown when caller_app_latest_version is set in admin settings -->
                 @if($callerApkVisible)
                 <div class="bg-white rounded-xl border border-gray-200 shadow-sm p-6 flex flex-col">
-                    <div class="w-11 h-11 rounded-lg bg-sky-50 flex items-center justify-center mb-4">
-                        <svg class="w-6 h-6 text-sky-600" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z"/></svg>
-                    </div>
-                    <h3 class="font-serif text-lg text-[#052730] mb-1">TaxNest Caller</h3>
-                    <p class="text-xs font-semibold uppercase tracking-widest text-gray-400 mb-3">Android 8+ · APK · {{ $fmtMb(filesize($cards['caller']['path'])) }}{{ $cards['caller']['version'] ? ' · v' . $cards['caller']['version'] : '' }}</p>
+                    <h3 data-download-app="caller" class="font-serif text-lg text-[#052730] mb-1">
+                        <svg aria-hidden="true" focusable="false" class="w-6 h-6 text-sky-600" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z"/></svg>
+                        <span>TaxNest Caller</span>
+                    </h3>
+                    <p data-download-meta class="text-xs font-semibold uppercase tracking-widest text-gray-400 mb-3">Android 8+ · APK{{ $cards['caller']['version'] ? ' · v' . $cards['caller']['version'] : '' }} · {{ $fmtMb(filesize($cards['caller']['path'])) }}</p>
+                    @if($cards['caller']['version'] === '1.7.1')
+                        <span data-phone-name>On your phone: <strong>TaxNest Caller ID</strong></span>
+                    @endif
                     <p class="text-sm text-gray-500 leading-relaxed flex-1">For the shop phone — when a customer rings the shop SIM, the POS sale screen instantly shows who is calling with their purchase history, ready to start their bill. </p>
                     @if($callerPlusApkVisible)
-                    <p class="text-xs text-gray-400 mt-3">SIM calls only. WhatsApp calls bhi chahiyen? <a href="#caller-whatsapp" class="text-sky-700 underline hover:no-underline">Neeche dekhein</a>.</p>
+                    <p class="text-sm text-gray-600 mt-3">Choose one version per phone. Caller handles SIM calls only. For SIM and WhatsApp calls, <a href="#caller-whatsapp" class="text-sky-700 underline hover:no-underline">see Caller+ below</a>.</p>
                     @else
                     <p class="text-xs text-gray-400 mt-3">Catches normal SIM calls. WhatsApp calls are not detected by this build.</p>
                     @endif
@@ -201,11 +224,11 @@
 
                 @if($riderApkVisible)
                 <div class="bg-white rounded-xl border border-gray-200 shadow-sm p-6 flex flex-col">
-                    <div class="w-11 h-11 rounded-lg bg-[#0A4D5C]/10 flex items-center justify-center mb-4">
-                        <svg class="w-6 h-6 text-[#0A4D5C]" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M17.657 16.657L13.414 20.9a2 2 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
-                    </div>
-                    <h3 class="font-serif text-lg text-[#052730] mb-1">TaxNest Rider</h3>
-                    <p class="text-xs font-semibold uppercase tracking-widest text-gray-400 mb-3">Android 7+{{ $cards['rider']['version'] ? ' · v' . $cards['rider']['version'] : '' }} · APK · {{ $fmtMb(filesize($cards['rider']['path'])) }}</p>
+                    <h3 data-download-app="rider" class="font-serif text-lg text-[#052730] mb-1">
+                        <svg aria-hidden="true" focusable="false" class="w-6 h-6 text-[#0A4D5C]" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M17.657 16.657L13.414 20.9a2 2 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"/><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"/></svg>
+                        <span>TaxNest Rider</span>
+                    </h3>
+                    <p data-download-meta class="text-xs font-semibold uppercase tracking-widest text-gray-400 mb-3">Android 7+ · APK{{ $cards['rider']['version'] ? ' · v' . $cards['rider']['version'] : '' }} · {{ $fmtMb(filesize($cards['rider']['path'])) }}</p>
                     <p class="text-sm text-gray-500 leading-relaxed flex-1">For delivery riders — duty on/off, assigned orders and live location sharing while on duty, so the shop can track deliveries on the map in real time.</p>
                     <div class="mt-5">
                         <a href="{{ \App\Support\TaxNestDownloads::apk('downloads/taxnest-rider.apk').$androidDownloadSuffix }}" class="block text-center bg-[#0A4D5C] hover:bg-[#083D49] text-white text-sm font-semibold px-4 py-3 rounded-lg transition-colors">Download APK</a>
@@ -216,12 +239,18 @@
 
             @if($callerPlusApkVisible)
             <div id="caller-whatsapp" class="mt-8 bg-white rounded-xl border border-sky-200 p-6 scroll-mt-24">
-                <h4 class="font-serif text-lg text-[#052730]">TaxNest Caller+</h4>
-                <p class="mt-1 text-xs font-semibold uppercase tracking-widest text-gray-400">Android 8+ · APK · v{{ $cards['caller_plus']['version'] }}</p>
-                <p class="mt-2 text-sm text-gray-600">Supports calls to your shop SIM and WhatsApp. WhatsApp call detection requires Android notification access.</p>
+                <h4 data-download-app="caller_plus" class="font-serif text-lg text-[#052730]">
+                    <svg aria-hidden="true" focusable="false" class="w-6 h-6 text-sky-600" fill="none" viewBox="0 0 24 24" stroke="currentColor"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M3 5a2 2 0 012-2h3.28a1 1 0 01.948.684l1.498 4.493a1 1 0 01-.502 1.21l-2.257 1.13a11.042 11.042 0 005.516 5.516l1.13-2.257a1 1 0 011.21-.502l4.493 1.498a1 1 0 01.684.949V19a2 2 0 01-2 2h-1C9.716 21 3 14.284 3 6V5z"/><path stroke-width="2" stroke-linecap="round" d="M14 6h7m-3.5-3.5v7"/></svg>
+                    <span>TaxNest Caller+</span>
+                </h4>
+                <p data-download-meta class="mt-1 text-xs font-semibold uppercase tracking-widest text-gray-400">Android 8+ · APK{{ $cards['caller_plus']['version'] ? ' · v' . $cards['caller_plus']['version'] : '' }} · {{ $fmtMb(filesize($cards['caller_plus']['path'])) }}</p>
+                @if($cards['caller_plus']['version'] === '1.7.1')
+                    <span data-phone-name>On your phone: <strong>TaxNest Caller ID</strong></span>
+                @endif
+                <p class="mt-2 text-sm text-gray-600">Caller+ handles SIM and WhatsApp calls. WhatsApp call detection requires Android notification access.</p>
                 <p class="mt-2 text-sm text-gray-600">If Play Protect blocks the installation, keep it on and <a href="/contact" class="text-sky-700 underline hover:no-underline">contact TaxNest support</a>.</p>
                 @if($callerApkVisible)
-                <p class="mt-2 text-sm text-gray-600">For SIM calls only, you can use the TaxNest Caller download above.</p>
+                <p class="mt-2 text-sm text-gray-600">Choose one version per phone. For SIM calls only, choose TaxNest Caller above.</p>
                 @endif
                 <a href="{{ \App\Support\TaxNestDownloads::apk('downloads/taxnest-caller-plus.apk').$androidDownloadSuffix }}" class="mt-4 inline-block rounded-lg bg-sky-700 px-5 py-3 text-center text-sm font-semibold text-white transition-colors hover:bg-sky-800">Download TaxNest Caller+ APK</a>
             </div>

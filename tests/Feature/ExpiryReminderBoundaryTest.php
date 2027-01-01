@@ -271,7 +271,7 @@ class ExpiryReminderBoundaryTest extends TestCase
             $this->assertStringContainsString(__('pos.trb_inv_n', ['count' => 15]), $html);
             $this->assertStringContainsString("sessionStorage.getItem('override_reminder_2027-01-30_1_15')", $html);
             $this->assertStringContainsString("sessionStorage.setItem('override_reminder_2027-01-30_1_15', '1')", $html);
-            $this->assertStringContainsString('PKT', $html);
+            $this->assertStringContainsString($locale === 'ur' ? 'پاکستانی وقت' : 'PKT', $html);
             if ($locale === 'en') {
                 $this->assertSame($full ? 'scheduled through the end of 2027-01-31 (PKT)'
                     : 'ends on 2027-01-31 at '.substr($instant, 11).' PKT', $expected);
@@ -295,7 +295,7 @@ class ExpiryReminderBoundaryTest extends TestCase
             app()->setLocale($locale);
             $html = view('components.trial-reminder-banner')->render();
             $this->assertStringContainsString(__('pos.trb_ends_1day', ['date' => '2027-01-31']), $html);
-            $this->assertStringNotContainsString('PKT', $html);
+            $this->assertStringNotContainsString($locale === 'ur' ? 'پاکستانی وقت' : 'PKT', $html);
             $this->assertStringContainsString('override_reminder_2027-01-30_1_x', $html);
         }
     }

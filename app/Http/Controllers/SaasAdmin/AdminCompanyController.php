@@ -1802,6 +1802,9 @@ class AdminCompanyController extends Controller
     public function grantTemporary(Request $request, $id)
     {
         \App\Models\AdminUser::requireBillingAdministrator();
+        if ($request->hasAny(['review_token', 'confirmed_last_day'])) {
+            return $this->confirmTemporaryDay($request, $id);
+        }
         $request->validate([
             'until' => 'required|date|after:today',
             'pricing_plan_id' => 'nullable|integer|exists:pricing_plans,id',
@@ -1832,9 +1835,14 @@ class AdminCompanyController extends Controller
         $limitLabel = $limit === null ? 'unlimited' : (string) $limit;
         $sub = $this->getOrCreateActiveSubscription($company->id);
         $previousPlanId = $sub->pricing_plan_id;
+        $raw = $request->input('until');
+        $dateOnly = is_string($raw) && preg_match('/^\d{4}-\d{2}-\d{2}$/D', $raw);
         $changes = [
             'override_type' => 'temporary',
-            'override_until' => $request->input('until'),
+            'temporary_grant_basis' => $dateOnly ? $raw : 'instant',
+            'override_until' => $dateOnly
+                ? \Illuminate\Support\Carbon::parse($raw, 'Asia/Karachi')->startOfDay()->addDay()
+                : $raw,
             'override_granted_at' => now(),
             'free_invoice_limit' => $limit,
             'override_reason' => $request->input('reason') ?: 'Temporary access granted by admin',
@@ -1860,11 +1868,55 @@ class AdminCompanyController extends Controller
         // A plan swap changes what the gates read — drop the cached answers.
         \App\Services\PosFeatureService::flushGateCaches();
         AdminAuditLog::log(auth('admin')->id(), 'Override granted: TEMPORARY', 'Subscription', $sub->id, [
-            'company' => $company->name, 'until' => $sub->override_until?->toDateString(), 'invoices' => $limitLabel, 'reason' => $sub->override_reason,
+            'company' => $company->name, 'until' => $sub->overrideDisplayDate()->toDateString(),
+            'cutoff_pkt' => $sub->override_until->toDateTimeString(), 'basis' => $sub->temporary_grant_basis,
+            'invoices' => $limitLabel, 'reason' => $sub->override_reason,
             'plan' => $plan?->name ?? 'unchanged', 'previous_plan_id' => $previousPlanId,
         ]);
         $planNote = $plan ? " on the {$plan->name} package" : '';
-        return back()->with('success', "Temporary access granted to '{$company->name}'{$planNote} until " . $sub->override_until->format('Y-m-d') . " ({$limitLabel} invoices).");
+        return back()->with('success', "Temporary access granted to '{$company->name}'{$planNote} until " . $sub->overrideDisplayDate()->format('Y-m-d') . " ({$limitLabel} invoices).");
+    }
+
+    // Existing audit entries truncate timestamps. Require independent confirmation
+    // by the billing admin, bound to the exact current grant, before changing it.
+    private function confirmTemporaryDay(Request $request, $id)
+    {
+        $data = $request->validate([
+            'review_token' => 'required|string|size:64',
+            'confirmed_last_day' => 'required|date_format:Y-m-d',
+            'verified_date_only' => 'accepted',
+        ]);
+        $admin = auth('admin')->id();
+
+        return DB::transaction(function () use ($id, $admin, $data) {
+            $company = Company::lockForUpdate()->findOrFail($id);
+            $sub = Subscription::where('company_id', $company->id)->where('active', true)
+                ->orderByDesc('id')->lockForUpdate()->first();
+            if (!$sub || !$sub->needsTemporaryDateReview()
+                || !hash_equals($sub->temporaryReviewToken($admin), $data['review_token'])
+                || $sub->override_until->toDateString() !== $data['confirmed_last_day']) {
+                return back()->with('error', 'Grant changed, expired or already reviewed. Refresh and check the current grant.');
+            }
+
+            $original = $sub->override_until;
+            $cutoff = $original->copy()->addDay();
+            // Never re-grant, reset invoice counting, change plan dates or activate the company.
+            $changed = Subscription::whereKey($sub->id)->where('override_until', '>', now())
+                ->whereNull('temporary_grant_basis')->update([
+                    'temporary_grant_basis' => $data['confirmed_last_day'],
+                    'override_until' => $cutoff,
+                ]);
+            if (!$changed) {
+                return back()->with('error', 'Grant expired or changed. Refresh before reviewing.');
+            }
+            AdminAuditLog::log($admin, 'Temporary last date confirmed', 'Subscription', $sub->id, [
+                'company_id' => $company->id, 'until' => $data['confirmed_last_day'],
+                'previous_cutoff_pkt' => $original->toDateTimeString(), 'cutoff_pkt' => $cutoff->toDateTimeString(),
+            ]);
+            \App\Services\PosFeatureService::flushGateCaches();
+
+            return back()->with('success', 'Temporary access through ' . $data['confirmed_last_day'] . ' (PKT).');
+        });
     }
 
     public function removeOverride($id)

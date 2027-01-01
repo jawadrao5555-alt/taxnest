@@ -419,6 +419,43 @@ class AppUpdateController extends Controller
             && ($panel === 'di' ? $company->status === 'approved' : $company->status !== 'pending')
             && SystemSetting::get('pos_whats_new_enabled', '1') === '1', 404);
 
+        // Opt-in snapshot on the same authenticated history route. Never acknowledge on GET.
+        if ($request->query('bell') === 'live' && $request->expectsJson()) {
+            $writable = !session('impersonation.readonly') && ($panel !== 'di'
+                || ($user->is_active && $company->company_status === 'active'
+                    && ($company->onboarding_completed || $company->is_internal_account)));
+            // Don't insert a different account's notices into an old tab after a session switch.
+            $context = implode(':', [$panel, $user->id, $company->id, (int) $writable]);
+            abort_unless($request->header('X-Notice-Context') === $context, 409);
+
+            $state = AppUpdate::bellForCompany($company, $panel, (int) $user->id);
+            $updates = $state['updates'];
+            $seenIds = $state['seenIds'];
+            $popup = $writable && !\App\Support\SharedServiceNotice::isLive()
+                ? AppUpdate::nextCustomerPopup($updates, $seenIds)?->id : null;
+            $revision = hash('sha256', json_encode([
+                app()->getLocale(), $updates->map(fn ($row) => $row->getAttributes()), $state['unseenIds'],
+            ], JSON_THROW_ON_ERROR));
+            $snapshot = compact('context', 'revision', 'popup');
+            if ($revision !== $request->header('X-Notice-Revision')) {
+                $snapshot['unread'] = $state['unseenIds'];
+                $snapshot['rows'] = view('partials.whats-new-rows', [
+                    'whatsNewList' => $updates, 'whatsNewSeenIds' => $seenIds,
+                    'blue' => $panel === 'fbr',
+                ])->render();
+                $snapshot['details'] = view('partials.whats-new-detail-modals', [
+                    'updates' => $updates, 'seenIds' => $seenIds,
+                    'seenEndpoint' => $writable ? match ($panel) {
+                        'pra' => '/pos/whats-new/seen',
+                        'fbr' => '/fbr-pos/whats-new/seen',
+                        'di' => route('di.whats-new.seen'),
+                    } : null,
+                ])->render();
+            }
+
+            return response()->json($snapshot)->header('Cache-Control', 'private, no-store');
+        }
+
         $updates = AppUpdate::forCompany($company, $panel)->forCompanyFamily($company)->published()
             ->orderByDesc('created_at')->orderByDesc('id')->paginate(20);
         $layout = ['pra' => 'pos-layout', 'fbr' => 'fbr-pos-layout', 'di' => 'app-layout'][$panel];

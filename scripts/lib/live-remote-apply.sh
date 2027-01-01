@@ -105,6 +105,12 @@ if [ "$DO_PULL" = 1 ]; then
     echo "REMOTE_STEP: WARNING public/sw.js CACHE_VERSION line not found — PWA cache bust skipped"
   fi
 fi
+# Isolate Composer hooks and Artisan (route:cache calls route:clear internally).
+# Keep the last published file readable even to CLI and in-flight readers.
+[ -z "${APP_ROUTES_CACHE+x}" ] || { echo "Unexpected custom route path"; exit 94; }
+ROUTE_STAGE=$(mktemp -d "$PWD/bootstrap/cache/.routes-build.XXXXXXXX") || exit 94
+export APP_ROUTES_CACHE="$ROUTE_STAGE/candidate.php"
+trap 'rm -f -- "$ROUTE_STAGE/candidate.php"; rmdir -- "$ROUTE_STAGE"' EXIT
 if [ "$DO_COMPOSER" = 1 ]; then
   echo "REMOTE_STEP: composer install"
   composer install --no-interaction --prefer-dist --no-dev 2>&1 || exit 92
@@ -135,9 +141,27 @@ if [ "$DO_MIGRATE" = 1 ]; then
   $PHP artisan migrate --force 2>&1 || exit 93
 fi
 echo "REMOTE_STEP: cache rebuild"
-{ $PHP artisan config:clear && $PHP artisan cache:clear && $PHP artisan route:clear \
-  && $PHP artisan view:clear && $PHP artisan config:cache && $PHP artisan route:cache \
-  && $PHP artisan view:cache; } 2>&1 || exit 94
+{ $PHP artisan config:clear && $PHP artisan cache:clear && $PHP artisan view:clear \
+  && $PHP artisan config:cache && $PHP artisan view:cache; } 2>&1 || exit 94
+
+# Resolve the same default the web app will use after configuration is cached.
+# Fail closed before running the implicit clear if the override is ignored.
+route_path() {
+  "$PHP" -r 'require "vendor/autoload.php"; $app = require "bootstrap/app.php";
+    echo $app->getCachedRoutesPath();'
+}
+ACTIVE_ROUTES=$(unset APP_ROUTES_CACHE; route_path) || exit 94
+[[ "$ACTIVE_ROUTES" =~ ^.*/routes-v[0-9]+\.php$ ]] &&
+  [ "$(dirname "$ACTIVE_ROUTES")" = "$PWD/bootstrap/cache" ] &&
+  [ ! -L "$ACTIVE_ROUTES" ] && [ "$(route_path)" = "$APP_ROUTES_CACHE" ] || exit 94
+"$PHP" artisan route:cache || exit 94
+[ -s "$APP_ROUTES_CACHE" ] && [ ! -L "$APP_ROUTES_CACHE" ] &&
+  "$PHP" -l "$APP_ROUTES_CACHE" || exit 94
+# Boot a fresh process with the candidate, without making a request.
+"$PHP" -r 'require "vendor/autoload.php"; $app = require "bootstrap/app.php";
+  $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+  if (!$app->routesAreCached() || $app->getCachedRoutesPath() !== getenv("APP_ROUTES_CACHE")
+      || !$app["router"]->has("pos.restaurant.table-status")) exit(1);' || exit 94
 
 # The web server writes into these as apache; artisan just rewrote them as us.
 # Left unfixed, the next request that needs to write a cache or a log hits a
@@ -147,6 +171,13 @@ echo "REMOTE_STEP: cache rebuild"
 echo "REMOTE_STEP: repair ownership + SELinux contexts"
 sudo -n chown -R "$LIVE_SSH_USER:$LIVE_WEB_GROUP" storage bootstrap/cache 2>&1 || exit 95
 sudo -n restorecon -R storage bootstrap/cache public 2>&1 || exit 95
+
+# Publish only after the candidate has the web group and SELinux labels.
+# Both paths must be on the same device. rename() replaces without unlinking first.
+chmod 0640 "$APP_ROUTES_CACHE" || exit 95
+"$PHP" scripts/lib/publish-route-cache.php "$APP_ROUTES_CACHE" "$ACTIVE_ROUTES" || exit 94
+unset APP_ROUTES_CACHE
+echo "REMOTE_STEP: route cache published"
 
 # --- web OPcache reset -------------------------------------------------------
 # Reload PHP-FPM and PROVE the master re-executed (fresh workers + journal).

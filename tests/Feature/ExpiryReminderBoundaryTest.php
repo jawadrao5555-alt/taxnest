@@ -77,6 +77,8 @@ class ExpiryReminderBoundaryTest extends TestCase
             $t->timestamp('trial_ends_at')->nullable();
             $t->string('override_type')->default('none');
             $t->timestamp('override_until')->nullable();
+            $t->string('temporary_grant_basis', 10)->nullable();
+            $t->unsignedBigInteger('override_by')->nullable();
             $t->timestamp('override_granted_at')->nullable();
             $t->integer('free_invoice_limit')->nullable();
             $t->timestamps();
@@ -351,6 +353,44 @@ class ExpiryReminderBoundaryTest extends TestCase
     }
 
     // -------------------------------------- SendTrialReminders — override emails
+
+    public function test_calendar_override_command_windows_dedup_and_banner_use_the_selected_day(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2027-01-24 12:00:00', 'Asia/Karachi'));
+        $rows = [];
+        foreach (['di' => 2, 'fbrpos' => 7] as $product => $window) {
+            foreach ([$window, $window + 1] as $distance) {
+                $company = $this->company(['product_type' => $product, 'email' => "{$product}{$distance}@example.test"]);
+                $day = now()->addDays($distance)->startOfDay();
+                $sub = $this->overrideSub($company, $day->copy()->addDay());
+                $sub->update(['override_by' => 1, 'temporary_grant_basis' => $day->toDateString()]);
+                $rows[] = [$company, $day, $distance === $window];
+            }
+        }
+        $converted = $this->company(['email' => 'converted@example.test']);
+        $sub = $this->overrideSub($converted, now()->addDays(2)->startOfDay());
+        $sub->update(['override_by' => 1]);
+        $this->runCommand();
+        foreach ($rows as [$company, $day, $expected]) {
+            $this->assertSame((int) $expected, Notification::where('company_id', $company->id)
+                ->where('type', 'override_reminder_'.$day->toDateString())->count());
+        }
+        $notices = fn () => Notification::where('company_id', $converted->id)->where('type', 'like', 'override_reminder_%');
+        $this->assertSame(['override_reminder_2027-01-26'], $notices()->pluck('type')->all());
+        $sub->update(['temporary_grant_basis' => '2027-01-26', 'override_until' => '2027-01-27 00:00:00']);
+        Carbon::setTestNow(Carbon::parse('2027-01-26 23:59:59', 'Asia/Karachi'));
+        $this->runCommand();
+        $this->assertSame(1, $notices()->count());
+        $banner = SubscriptionAccessService::overrideReminder($converted);
+        $this->assertSame(0, $banner['days_left']);
+        $this->assertSame('2027-01-26', $banner['until']);
+        $sub->update(['temporary_grant_basis' => '2027-01-28', 'override_until' => '2027-01-29 00:00:00']);
+        $this->runCommand();
+        $this->assertSame(2, $notices()->count());
+        $this->assertTrue($notices()->where('type', 'override_reminder_2027-01-28')->exists());
+        Carbon::setTestNow(Carbon::parse('2027-01-29 00:00:00', 'Asia/Karachi'));
+        $this->assertNull(SubscriptionAccessService::overrideReminder($converted));
+    }
 
     public function test_override_email_window_boundaries(): void
     {

@@ -147,6 +147,7 @@ class AdminCompanyFormPostsSmokeTest extends TestCase
             $table->boolean('active')->default(true);
             $table->string('override_type')->nullable();
             $table->timestamp('override_until')->nullable();
+            $table->string('temporary_grant_basis', 10)->nullable();
             $table->timestamp('override_granted_at')->nullable();
             $table->integer('free_invoice_limit')->nullable();
             $table->text('override_reason')->nullable();
@@ -534,6 +535,84 @@ class AdminCompanyFormPostsSmokeTest extends TestCase
         $this->assertCompanyStatus($id, 'suspended', 'suspended');
     }
 
+    public function test_calendar_grants_keep_last_day_labels_and_exclusive_pkt_cutoff(): void
+    {
+        $this->travelTo(now()->parse('2027-01-01 12:00:00'));
+        foreach (['2027-01-31' => '2027-02-01', '2027-12-31' => '2028-01-01', '2028-02-29' => '2028-03-01'] as $day => $next) {
+            $id = $this->makeCompany();
+            $key = $this->makeSubscription($id);
+            $this->actingAsAdmin()->post("/admin/companies/{$id}/override/temporary", ['until' => $day])
+                ->assertSessionHas('success', fn ($message) => str_contains($message, $day));
+            $sub = \App\Models\Subscription::findOrFail($key);
+            $this->assertSame($next.' 00:00:00', $sub->override_until->toDateTimeString());
+            $this->assertStringContainsString($day, $sub->overrideLabel());
+            $this->assertFalse($sub->needsTemporaryDateReview());
+            $this->assertSame($day, \App\Models\AdminAuditLog::where('target_id', $key)
+                ->where('action', 'Override granted: TEMPORARY')->firstOrFail()->metadata['until']);
+            $this->travelTo($sub->override_until->copy()->subSecond());
+            $this->assertTrue($sub->hasActiveOverride());
+            $this->travelTo($sub->override_until);
+            $this->assertFalse($sub->hasActiveOverride());
+        }
+    }
+
+    public function test_explicit_confirmation_only_changes_the_current_unexpired_admin_cutoff_once(): void
+    {
+        $this->travelTo(now()->parse('2027-01-30 12:00:00'));
+        $id = $this->makeCompany();
+        $key = $this->makeSubscription($id, [
+            'override_type' => 'temporary', 'override_until' => '2027-01-31 00:00:00',
+            'override_granted_at' => '2027-01-10 10:00:00', 'override_by' => AdminUser::first()->id,
+            'free_invoice_limit' => 50, 'end_date' => '2027-03-31',
+        ]);
+        $sub = \App\Models\Subscription::findOrFail($key);
+        $this->assertTrue($sub->needsTemporaryDateReview());
+        $url = "/admin/companies/{$id}/override/temporary";
+        $data = [
+            'review_token' => $sub->temporaryReviewToken(AdminUser::first()->id),
+            'confirmed_last_day' => '2027-01-31', 'verified_date_only' => '1',
+        ];
+        $this->actingAsAdmin()->post($url, ['verified_date_only' => '0'] + $data)->assertSessionHasErrors('verified_date_only');
+        $this->post($url, ['confirmed_last_day' => '2027-02-28'] + $data)->assertSessionHas('error');
+        $this->assertSame('2027-01-31 00:00:00', $sub->refresh()->override_until->toDateTimeString());
+        $this->post($url, $data)->assertSessionHas('success');
+        $this->post($url, $data)->assertSessionHas('error');
+        $this->assertSame('2027-02-01 00:00:00', $sub->refresh()->override_until->toDateTimeString());
+        $this->assertSame('2027-01-31', $sub->overrideDisplayDate()->toDateString());
+        $this->assertSame('2027-01-10 10:00:00', $sub->override_granted_at->toDateTimeString());
+        $this->assertSame(50, $sub->free_invoice_limit);
+        $this->assertSame('2027-03-31', $sub->end_date->toDateString());
+        $this->assertSame(1, DB::table('admin_audit_logs')->where('action', 'Temporary last date confirmed')->count());
+    }
+
+    public function test_time_specific_grants_and_non_reviewable_rows_keep_original_cutoff(): void
+    {
+        $this->travelTo(now()->parse('2027-01-21 00:00:00'));
+        $id = $this->makeCompany();
+        $key = $this->makeSubscription($id);
+        $url = "/admin/companies/{$id}/override/temporary";
+        foreach (['2027-01-31 00:00:00', '2027-01-31 15:30:00'] as $instant) {
+            $this->actingAsAdmin()->post($url, ['until' => $instant])->assertSessionHas('success');
+            $sub = \App\Models\Subscription::findOrFail($key);
+            $this->assertSame($instant, $sub->override_until->toDateTimeString());
+            $this->assertFalse($sub->needsTemporaryDateReview());
+        }
+        foreach ([['override_by' => null], ['override_type' => 'grace'], ['override_type' => 'none'],
+            ['active' => false], ['override_until' => now()], ['override_until' => now()->subDay()]] as $case) {
+            $sub->update($case + [
+                'active' => true, 'override_type' => 'temporary', 'override_by' => AdminUser::first()->id,
+                'temporary_grant_basis' => null, 'override_until' => now()->addDays(10),
+            ]);
+            $sub->refresh();
+            $this->assertFalse($sub->needsTemporaryDateReview());
+            $this->post($url, [
+                'review_token' => $sub->temporaryReviewToken(AdminUser::first()->id),
+                'confirmed_last_day' => $sub->override_until->toDateString(), 'verified_date_only' => '1',
+            ])->assertSessionHas('error');
+            $this->assertSame($sub->getRawOriginal('override_until'), $sub->fresh()->getRawOriginal('override_until'));
+        }
+    }
+
     public function test_grant_temporary_sets_until_and_invoice_limit(): void
     {
         $id = $this->makeCompany(['status' => 'pending', 'company_status' => 'pending']);
@@ -554,7 +633,9 @@ class AdminCompanyFormPostsSmokeTest extends TestCase
 
         $sub = DB::table('subscriptions')->where('id', $subId)->first();
         $this->assertSame('temporary', $sub->override_type);
-        $this->assertStringStartsWith($until, (string) $sub->override_until);
+        $this->assertSame($until, $sub->temporary_grant_basis);
+        $this->assertSame($until, \App\Models\Subscription::findOrFail($subId)->overrideDisplayDate()->toDateString());
+        $this->assertSame(now()->addDays(31)->startOfDay()->toDateTimeString(), (string) $sub->override_until);
         $this->assertEquals(500, (int) $sub->free_invoice_limit);
         $this->assertSame('Payment on the way', $sub->override_reason);
         $this->assertCompanyStatus($id, 'approved', 'active');
@@ -688,6 +769,18 @@ class AdminCompanyFormPostsSmokeTest extends TestCase
             $this->assertCompanyStatus($companyId, 'approved', 'active');
         }
 
+        $cutoff = \Illuminate\Support\Carbon::parse($until, 'Asia/Karachi')->addDay();
+        $this->travelTo($cutoff->copy()->subSecond());
+        foreach ([$carrierId, $trialId, $paidId] as $id) {
+            $this->assertTrue(SubscriptionAccessService::hasAccess(Company::findOrFail($id))['allowed']);
+        }
+        $this->assertSame(0, SubscriptionAccessService::reconcileExpiredGrants());
+        $this->travelTo($cutoff);
+        $this->assertFalse(SubscriptionAccessService::hasAccess(Company::findOrFail($carrierId))['allowed']);
+        $this->assertFalse(SubscriptionAccessService::hasAccess(Company::findOrFail($trialId))['allowed']);
+        $this->assertTrue(SubscriptionAccessService::hasAccess(Company::findOrFail($paidId))['allowed']);
+        $this->travelBack();
+
         // ── The day AFTER the grant runs out ─────────────────────────────
         $this->travelTo(now()->addDays(11)->startOfDay()->addHours(9));
 
@@ -728,6 +821,7 @@ class AdminCompanyFormPostsSmokeTest extends TestCase
             $this->assertSame('none', $row->override_type, "Spent grant on subscription {$subId} must be cleared");
             $this->assertNull($row->override_until);
             $this->assertNull($row->override_granted_at);
+            $this->assertNull($row->temporary_grant_basis);
         }
 
         // Still locked after the reconcile pass (and still open for the payer).

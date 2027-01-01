@@ -17,6 +17,22 @@ define('LARAVEL_START', microtime(true));
 
 // Determine if the application is in maintenance mode...
 if (file_exists($maintenance = __DIR__.'/../storage/framework/maintenance.php')) {
+    // Pre-rendered HTML is useful for navigation, but is not a successful JSON read.
+    // Only this pre-bootstrap response certifies the handler never ran.
+    $method = $_SERVER['REQUEST_METHOD'] ?? '';
+    if (in_array($method, ['GET', 'HEAD'], true)
+        && (str_contains(strtolower($_SERVER['HTTP_ACCEPT'] ?? ''), '/json')
+            || str_contains(strtolower($_SERVER['HTTP_ACCEPT'] ?? ''), '+json')
+            || strcasecmp($_SERVER['HTTP_X_REQUESTED_WITH'] ?? '', 'XMLHttpRequest') === 0)) {
+        http_response_code(503);
+        header('Content-Type: application/json');
+        header('Cache-Control: no-store');
+        header('Retry-After: 4');
+        if ($method === 'GET') {
+            echo '{"success":false,"error":"deploy_maintenance"}';
+        }
+        exit;
+    }
     require $maintenance;
 }
 

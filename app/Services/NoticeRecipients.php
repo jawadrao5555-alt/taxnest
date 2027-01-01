@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Company;
 use App\Models\User;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
@@ -36,7 +37,13 @@ final class NoticeRecipients
         return DB::table('agent_core_scope_leases')->whereNull('revoked_at')->where('expires_at', '>', now());
     }
 
-    private static function sessionChannel(User $user): ?string
+    public static function localCore(Company $company): bool
+    {
+        return $company->agent_enabled && $company->agent_core_enabled && $company->company_status === 'active'
+            && $company->status === 'approved' && PosFeatureService::planAllows($company, 'offline_enabled');
+    }
+
+    private static function sessionChannel(User $user, Company $company): ?string
     {
         $request = request();
         if (!$request->isSecure() || !$request->hasSession()) return null;
@@ -48,7 +55,7 @@ final class NoticeRecipients
             || ($scope['user_id'] ?? null) !== (string) $user->id
             || ($scope['company_id'] ?? null) !== (string) $user->company_id
             || (string) $session->get(auth('pos')->getName()) !== (string) $user->id
-            || !self::countersAvailable()) return null;
+            || !self::countersAvailable() || !self::localCore($company)) return null;
 
         $key = ['company_id' => $user->company_id, 'device_uid' => $scope['device_id']];
         $device = DB::table('pos_agent_devices')->where($key)->first(['device_uid', 'agent_version', 'notice_version_at']);
@@ -58,15 +65,15 @@ final class NoticeRecipients
         return self::channel($device);
     }
 
-    public static function constrain($query, string $panel, int $companyId, ?int $userId): void
+    public static function constrain($query, string $panel, Company $company, ?int $userId): void
     {
         $roles = ['eligible'];
         $channels = ['any'];
         $user = auth(['pra' => 'pos', 'fbr' => 'fbrpos', 'di' => 'web'][$panel])->user();
         if ($panel !== 'di' && $user && $userId === (int) $user->id
-            && (int) $user->company_id === $companyId && $user->is_active && $user->isPosAdmin()) {
+            && (int) $user->company_id === (int) $company->id && $user->is_active && $user->isPosAdmin()) {
             if ($user->isCompanyAdmin()) $roles[] = 'company_admin';
-            $channel = $panel === 'pra' ? self::sessionChannel($user) : null;
+            $channel = $panel === 'pra' ? self::sessionChannel($user, $company) : null;
             if (in_array($channel, ['modern', 'legacy'], true)) $channels[] = $channel;
         }
         if (Schema::hasColumn('app_updates', 'recipient_role')) $query->whereIn('app_updates.recipient_role', $roles);

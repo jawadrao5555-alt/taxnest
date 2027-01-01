@@ -10,5 +10,5 @@
         <option value="modern" @selected($prefix === 'add' && old('windows_channel') === 'modern')>Modern 64-bit (1.13.x)</option>
         <option value="legacy" @selected($prefix === 'add' && old('windows_channel') === 'legacy')>Legacy 32-bit (7.x)</option>
     </select>
-    <p class="text-xs">Windows filters require PRA alone, an enrolled session and a matching Agent heartbeat within two minutes. These are build channels, not OS detection. In mixed shops only matching counters qualify. Reads remain per user. For DI keep both defaults.</p>
+    <p class="text-xs">PRA Windows filters reach enrolled Local Core sessions only, with a matching Agent heartbeat within two minutes. Online-only counters and ordinary browsers are excluded. These are Agent build channels, not general Windows broadcasts or OS detection. In mixed shops only matching counters qualify. Reads remain per user. For DI keep both defaults.</p>
 </div>

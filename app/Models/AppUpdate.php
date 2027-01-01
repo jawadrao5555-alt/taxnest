@@ -370,7 +370,7 @@ class AppUpdate extends Model
         if (!$expectedProduct || !$company || $company->product_type !== $expectedProduct) {
             return $query->whereRaw('1 = 0');
         }
-        \App\Services\NoticeRecipients::constrain($query, $panel, (int) $company->id, $userId);
+        \App\Services\NoticeRecipients::constrain($query, $panel, $company, $userId);
         // Legacy 'all' means both POS panels only, never DI.
         $audiences = $panel === 'di' ? ['di'] : ($panel === 'fbr' ? ['fbr_pos', 'all'] : ['pos', 'all']);
         $query->whereIn('audience', $audiences)

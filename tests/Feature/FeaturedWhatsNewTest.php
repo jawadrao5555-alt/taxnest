@@ -703,8 +703,15 @@ class FeaturedWhatsNewTest extends TestCase
         $this->assertSame(0, AppUpdateSeen::count());
     }
 
-    private function noticeFilters(): void
+    private function noticeFilters(bool $seedLeases = true): void
     {
+        Schema::table('companies', function (Blueprint $t) {
+            $t->boolean('agent_enabled')->default(true);
+            $t->boolean('agent_core_enabled')->default(true);
+            $t->boolean('is_internal_account')->default(true);
+        });
+        DB::table('companies')->where('id', $this->posCompanyId)->update(['company_status' => 'active']);
+        \App\Services\PosFeatureService::flushGateCaches();
         Schema::create('admin_users', function (Blueprint $t) {
             $t->id(); $t->string('name'); $t->string('email'); $t->string('password');
             $t->string('role'); $t->rememberToken(); $t->timestamps();
@@ -716,13 +723,19 @@ class FeaturedWhatsNewTest extends TestCase
         });
         Schema::create('pos_agent_devices', function (Blueprint $t) {
             $t->id(); $t->unsignedBigInteger('company_id'); $t->string('device_uid'); $t->string('agent_version');
+            $t->timestamp('last_seen_at')->nullable(); $t->timestamps();
         });
         Schema::create('agent_core_scope_leases', function (Blueprint $t) {
             $t->id(); $t->unsignedBigInteger('company_id'); $t->string('device_uid');
             $t->unsignedBigInteger('user_id'); $t->unsignedBigInteger('branch_id');
             $t->timestamp('revoked_at')->nullable(); $t->timestamp('expires_at');
+            $t->string('token_hash')->nullable(); $t->string('nonce')->nullable();
+            $t->json('allowed_actions')->nullable(); $t->string('permission_version')->nullable();
+            $t->text('signing_secret')->nullable(); $t->unsignedBigInteger('last_sequence')->default(0);
+            $t->string('last_chain_hash')->nullable(); $t->timestamps();
         });
         (require database_path('migrations/2027_01_01_220128_add_notice_recipient_filters.php'))->up();
+        if (!$seedLeases) return;
         foreach (['new' => '1.13.74', 'old' => '7.1.2', 'fallback' => '1.0.0', 'late' => '1.13.74'] as $uid => $version) {
             $key = ['company_id' => $this->posCompanyId, 'device_uid' => $uid];
             DB::table('pos_agent_devices')->insert($key + [
@@ -817,5 +830,76 @@ class FeaturedWhatsNewTest extends TestCase
         $this->assertSame(0, AppUpdateSeen::count());
         $this->postJson("$url/seen", ['update_id' => $general->id])->assertOk();
         $this->getJson("$url/history?bell=live", $headers)->assertJsonPath('unread', [$existing->id]);
+    }
+
+    public function test_online_only_head_office_and_real_local_core_enrollment_have_distinct_reach(): void
+    {
+        $this->noticeFilters(false);
+        Schema::create('pos_print_jobs', fn (Blueprint $t) => $t->string('device_uid')->nullable());
+        $id = $this->posCompanyId;
+        $this->assertFalse(DB::table('branches')->where('company_id', $id)->exists());
+        $this->assertSame(0, DB::table('agent_core_scope_leases')->count());
+        DB::table('companies')->where('id', $id)->update(['is_internal_account' => false, 'agent_core_enabled' => false]);
+        $company = \App\Models\Company::findOrFail($id);
+        $admin = User::findOrFail($this->posAdminId);
+        $release = \App\Models\AdminUser::create([
+            'name' => 'Release', 'email' => 'preview@example.test', 'password' => bcrypt('fiction'), 'role' => 'super_admin',
+        ]);
+        $any = $this->makeUpdate('Any platform', 'pos', false);
+        $targets = [];
+        $sync = new \ReflectionMethod(\App\Http\Controllers\AgentController::class, 'syncAgentDevice');
+        foreach (['modern' => '1.13.74', 'legacy' => '7.1.1'] as $channel => $version) {
+            $device = 'device-'.$channel;
+            DB::table('pos_agent_devices')->insert(['company_id' => $id, 'device_uid' => $device, 'agent_version' => $version]);
+            $beat = \Illuminate\Http\Request::create('/', 'POST', ['device_uid' => $device, 'version' => $version]);
+            $sync->invoke(app(\App\Http\Controllers\AgentController::class), $company, $beat, [], true);
+            $this->assertNotNull(DB::table('pos_agent_devices')->where('device_uid', $device)->value('notice_version_at'));
+            $targets[$channel] = AppUpdate::create([
+                'title' => 'Channel '.$channel, 'points' => ['Example'], 'audience' => 'pos',
+                'is_published' => true, 'recipient_role' => 'company_admin', 'windows_channel' => $channel,
+            ]);
+        }
+        $preview = function ($channel, $count) use ($release) {
+            $this->actingAs($release, 'admin')->postJson('/admin/app-updates/audience-preview', [
+                'audience' => 'pos', 'audience_family' => 'all', 'audience_scope' => 'all',
+                'recipient_role' => 'company_admin', 'windows_channel' => $channel,
+            ])->assertOk()->assertJsonPath('count', $count);
+        };
+        $bell = function ($ids) use ($admin, $id) {
+            $this->actingAs($admin, 'pos')->getJson('https://localhost/pos/whats-new/history?bell=live',
+                ['X-Notice-Context' => "pra:{$admin->id}:{$id}:1"])->assertOk()->assertJsonPath('unread', $ids);
+        };
+        $enroll = function ($channel) use ($admin, $id) {
+            app()->instance('currentCompanyId', $id);
+            return $this->actingAs($admin, 'pos')->withSession([auth('pos')->getName() => $admin->id])
+                ->getJson('https://localhost/pos/desktop/local-core-scope', [
+                    'X-NestPOS-Counter-Resume' => '1', 'X-NestPOS-Head-Office' => '1',
+                    'X-NestPOS-Device-Uid' => 'device-'.$channel,
+                ]);
+        };
+        $preview('any', 1);
+        foreach ($targets as $channel => $target) {
+            $preview($channel, 0);
+            $denied = $enroll($channel);
+            $this->assertLessThan(500, $denied->status());
+            $this->assertNull($denied->json('lease.lease_id'));
+            $bell([$any->id]);
+        }
+        $this->assertSame(0, DB::table('agent_core_scope_leases')->count());
+
+        // Fixture-only entitlement control. Obtain leases through the actual desktop route.
+        DB::table('companies')->where('id', $id)->update(['is_internal_account' => true, 'agent_core_enabled' => true]);
+        \App\Services\PosFeatureService::flushGateCaches();
+        foreach ($targets as $channel => $target) {
+            $preview($channel, 0);
+            $enroll($channel)->assertOk()->assertJsonPath('lease.head_office', true);
+            $preview($channel, 1);
+            $bell([$target->id, $any->id]);
+            session()->forget('desktop_counter_resume_scope');
+            $bell([$any->id]);
+        }
+        DB::table('companies')->where('id', $id)->update(['agent_core_enabled' => false]);
+        foreach ($targets as $channel => $target) $preview($channel, 0);
+        $this->assertSame(0, AppUpdateSeen::count());
     }
 }

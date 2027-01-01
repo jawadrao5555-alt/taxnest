@@ -156,6 +156,10 @@ class AppUpdateController extends Controller
                 if ($panel === 'di' ? $company->status !== 'approved' : $company->status === 'pending') continue;
                 if ($counterStats !== null) {
                     $facts = $devices[$company->id] ?? ['unknown' => true];
+                    if (isset($eligible[$company->id]) && !NoticeRecipients::localCore($company)) {
+                        unset($eligible[$company->id]);
+                        $facts['unbound'] = true;
+                    }
                     if (isset($facts['modern'], $facts['legacy'])) $counterStats['mixed']++;
                     foreach (['unknown', 'stale', 'unbound'] as $flag) {
                         if (isset($facts[$flag])) $counterStats[$flag]++;

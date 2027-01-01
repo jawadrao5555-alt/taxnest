@@ -459,13 +459,13 @@
                     result.textContent = breakdown + ' — ' + data.count + ' candidate companies: ' + (data.examples.length ? data.examples.join(', ') : 'none') + (data.count > 5 ? '…' : '');
                     if (data.counters) {
                         const c = data.counters;
-                        result.textContent += ' · Companies with mixed channels: ' + c.mixed + ', unknown: ' + c.unknown + ', stale: ' + c.stale + ', no matching lease: ' + c.unbound + ' (may overlap). Only fresh, enrolled matching sessions receive this notice.';
+                        result.textContent += ' · Companies with mixed channels: ' + c.mixed + ', unknown: ' + c.unknown + ', stale: ' + c.stale + ', no matching lease: ' + c.unbound + ' (may overlap). Only matching enrolled Local Core sessions qualify. Online-only counters are excluded.';
                     }
                     approved = signature;
                     document.querySelector('[data-audience-submit="' + prefix + '"]').disabled = data.count === 0;
                 } catch (error) {
                     if (version !== audienceVersions[prefix]) return;
-                    result.textContent = 'Preview temporarily unavailable. Retry Check recipients. Nothing was submitted.';
+                    result.textContent = 'Preview temporarily unavailable. Retry Check actual audience. Nothing was submitted.';
                 }
             });
         });

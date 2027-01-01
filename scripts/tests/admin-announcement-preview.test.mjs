@@ -162,7 +162,7 @@ for (const prefix of ['add', 'edit']) {
     test(prefix + ' POS preview handles upstream HTML, retries explicitly and never submits', async () => {
         const s = updateScreen(prefix);
         await s.check({ok:false, json:async () => JSON.parse('<html>')});
-        assert.match(s.result.textContent, /Retry Check recipients/);
+        assert.match(s.result.textContent, /Retry Check actual audience/);
         assert.equal(s.button.disabled, true);
         assert.equal(s.requests.length, 1);
         assert.equal(s.requests[0].options.body.has('points_text'), false);

@@ -1017,6 +1017,43 @@ class FeaturedWhatsNewTest extends TestCase
         $reach(null);
         $beat($modern);
         $reach('modern');
+
+        // Deterministically interleave a different valid observation between
+        // the first registry read and the write, on both throttle paths.
+        $replacement = null;
+        DB::listen(function ($query) use (&$replacement, $id, $uid) {
+            if (!$replacement || !str_starts_with(strtolower($query->sql), 'select')
+                || !str_contains($query->sql, 'pos_agent_devices') || !in_array($uid, $query->bindings, true)) return;
+            $version = $replacement;
+            $replacement = null;
+            DB::table('pos_agent_devices')->where('company_id', $id)->where('device_uid', $uid)->update([
+                'agent_version' => $version, 'notice_version_at' => now(), 'last_seen_at' => now(),
+            ]);
+        });
+        $this->travelTo($start->copy()->addSeconds(125));
+        Cache::forget($key);
+        $replacement = $legacy;
+        $poll($modern);
+        $this->assertNull($replacement);
+        $this->assertSame($legacy, $device()->agent_version);
+        $reach('legacy');
+        $this->travelTo($start->copy()->addSeconds(130));
+        Cache::put($key, 1, 60);
+        $replacement = $modern;
+        $result($modern);
+        $this->assertNull($replacement);
+        $this->assertSame(now()->toDateTimeString(), $device()->notice_version_at);
+        $reach('modern');
+
+        // A sibling counter and the same UID in a different company cannot lose evidence.
+        foreach ([[$id, 'sibling'], [$this->fbrCompanyId, $uid]] as [$tenant, $other]) {
+            DB::table('pos_agent_devices')->insert(['company_id' => $tenant, 'device_uid' => $other,
+                'agent_version' => $modern, 'notice_version_at' => now()]);
+        }
+        $result($legacy);
+        $this->assertNull($device()->notice_version_at);
+        $this->assertSame(2, DB::table('pos_agent_devices')->whereNotNull('notice_version_at')->count());
+        $reach(null);
         $this->assertSame(0, AppUpdateSeen::count());
         $this->assertSame('printed', DB::table('pos_print_jobs')->where('id', 77)->value('status'));
     }

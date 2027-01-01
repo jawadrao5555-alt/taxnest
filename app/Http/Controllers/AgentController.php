@@ -161,17 +161,31 @@ class AgentController extends Controller
      * Keep each 30s heartbeat distinct so missing readings take effect. Any
      * failure is swallowed — a registry hiccup must never break printing.
      */
-    private function syncAgentDevice($company, Request $request, array $extra = [], bool $heartbeat = false): void
+    private function syncAgentDevice($company, Request $request, array $extra = [], bool $heartbeat = false): ?\App\Models\PosAgentDevice
     {
         $uid = $this->requestDeviceUid($request);
         if (!$uid || !self::deviceRoutingReady()) {
-            return;
+            return null;
         }
         $throttleKey = 'agent_device_beat_' . $company->id . '_' . md5($uid);
-        if (!$heartbeat && empty($extra) && !\Illuminate\Support\Facades\Cache::add($throttleKey, 1, 60)) {
-            return; // plain last-seen beat already written recently
-        }
+        $identity = ['company_id' => $company->id, 'device_uid' => $uid];
         try {
+            if (!$heartbeat && empty($extra) && !\Illuminate\Support\Facades\Cache::add($throttleKey, 1, 60)) {
+                if (!$request->filled('version')) return null;
+                // Reuse the registry read needed by idle polling. A change inside
+                // the throttle interval still invalidates evidence, even if the
+                // next poll flips back. Never refresh last_seen or the heartbeat.
+                $device = \App\Models\PosAgentDevice::where($identity)->first();
+                if ($device?->notice_version_at && $device->device_uid === $uid
+                    && $device->agent_version !== $request->input('version')) {
+                    // Compare-and-clear only the observed pair, not a newer heartbeat.
+                    DB::table('pos_agent_devices')->where($identity)->where('id', $device->id)
+                        ->where('agent_version', $device->agent_version)
+                        ->where('notice_version_at', $device->notice_version_at)
+                        ->update(['notice_version_at' => null]);
+                }
+                return $device;
+            }
             $attrs = ['last_seen_at' => now()] + $extra;
             if ($request->has('local_fbr_ims') && \Illuminate\Support\Facades\Schema::hasColumn('pos_agent_devices', 'local_fbr_ims')) {
                 $candidates = [];
@@ -195,13 +209,6 @@ class AgentController extends Controller
                 $attrs['name'] = mb_substr($pcName, 0, 60);
             }
             $previous = \App\Models\PosAgentDevice::where('company_id', $company->id)->where('device_uid', $uid)->first();
-            // Printer polling also touches last_seen_at. Only a versioned heartbeat
-            // with the exact registered counter identity proves fresh channel evidence.
-            if (($heartbeat || isset($attrs['agent_version'])) && Schema::hasColumn('pos_agent_devices', 'notice_version_at')) {
-                $attrs['notice_version_at'] = $heartbeat && (!$previous || $previous->device_uid === $uid)
-                    && is_string($request->input('version')) && isset($attrs['agent_version'])
-                    && $request->input('version') === $attrs['agent_version'] ? now() : null;
-            }
             if ($heartbeat && (! $previous || $previous->device_uid === $uid)
                 && Schema::hasColumn('pos_agent_devices', 'counter_observations')) {
                 $attrs['counter_observations'] = CounterObservations::heartbeat($request, $previous?->counter_observations ?? []);
@@ -218,14 +225,34 @@ class AgentController extends Controller
                 \App\Services\PrintJobEvidence::record($company->id, 'device_version_changed', null, null,
                     ['device_uid' => $uid, 'agent_version' => $attrs['agent_version']]);
             }
-            \App\Models\PosAgentDevice::updateOrCreate(
-                ['company_id' => $company->id, 'device_uid' => $uid],
-                $attrs
-            );
+            $versioned = ($heartbeat || isset($attrs['agent_version']))
+                && Schema::hasColumn('pos_agent_devices', 'notice_version_at');
+            if (!$versioned) {
+                \App\Models\PosAgentDevice::updateOrCreate($identity, $attrs);
+                return null;
+            }
+            DB::transaction(function () use ($identity, $attrs, $heartbeat, $request, $previous) {
+                // Compare against the locked row, never copy a timestamp from
+                // the earlier diagnostics read over a concurrent version change.
+                $device = \App\Models\PosAgentDevice::lockForUpdate()->firstOrNew($identity);
+                if ($device->exists && $device->device_uid !== $identity['device_uid']) return;
+                $sameObservation = $device->agent_version === $previous?->agent_version
+                    && $device->notice_version_at === $previous?->notice_version_at;
+                if (!$sameObservation || $device->last_seen_at?->gt($attrs['last_seen_at'])) {
+                    unset($attrs['agent_version'], $attrs['last_seen_at']);
+                } elseif ($heartbeat) {
+                    $attrs['notice_version_at'] = isset($attrs['agent_version'])
+                        && $request->input('version') === $attrs['agent_version'] ? $attrs['last_seen_at'] : null;
+                } elseif ($device->agent_version !== $request->input('version')) {
+                    $attrs['notice_version_at'] = null;
+                }
+                $device->fill($identity + $attrs)->save();
+            });
         } catch (\Throwable $e) {
             // Unique-key race between two first beats, or transient DB issue —
             // the next beat self-heals. Never block the agent call.
         }
+        return null;
     }
 
     /**
@@ -1835,7 +1862,7 @@ class AgentController extends Controller
         if ($deviceAware) {
             // Poll beats keep the device row's last_seen fresh (throttled) so
             // the Printer Settings page and enqueue-time routing see it online.
-            $this->syncAgentDevice($company, $request);
+            $registry = $this->syncAgentDevice($company, $request);
         }
 
         // An unstamped job is company-wide, but it is not printer-agnostic.
@@ -1848,7 +1875,7 @@ class AgentController extends Controller
         $reportedPrinterNames = null;
         if ($deviceAware && $deviceUid) {
             try {
-                $device = \App\Models\PosAgentDevice::query()
+                $device = $registry ?? \App\Models\PosAgentDevice::query()
                     ->where('company_id', $company->id)
                     ->where('device_uid', $deviceUid)
                     ->first(['printers', 'printers_reported_at']);

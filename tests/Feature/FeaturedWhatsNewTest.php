@@ -7,6 +7,7 @@ use App\Models\AppUpdateSeen;
 use App\Models\User;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Schema;
 use Tests\Concerns\ControlsSharedServiceNotice;
@@ -901,5 +902,122 @@ class FeaturedWhatsNewTest extends TestCase
         DB::table('companies')->where('id', $id)->update(['agent_core_enabled' => false]);
         foreach ($targets as $channel => $target) $preview($channel, 0);
         $this->assertSame(0, AppUpdateSeen::count());
+    }
+
+    public function test_print_traffic_neither_renews_nor_erases_enrolled_notice_evidence(): void
+    {
+        $this->noticeFilters(false);
+        Schema::table('companies', function (Blueprint $t) {
+            $t->string('agent_api_key')->nullable();
+            $t->string('agent_version')->nullable();
+            $t->timestamp('agent_last_seen')->nullable();
+            $t->text('pos_printer_settings')->nullable();
+        });
+        Schema::table('pos_agent_devices', function (Blueprint $t) {
+            $t->text('printers')->nullable();
+            $t->timestamp('printers_reported_at')->nullable();
+        });
+        Schema::create('pos_transactions', function (Blueprint $t) {
+            $t->id(); $t->unsignedBigInteger('company_id');
+            $t->string('pra_invoice_number')->nullable(); $t->string('pra_status')->nullable(); $t->timestamps();
+        });
+        Schema::create('pos_print_jobs', function (Blueprint $t) {
+            $t->id(); $t->unsignedBigInteger('company_id'); $t->string('device_uid');
+            $t->string('target_printer')->nullable(); $t->string('status');
+        });
+        $id = $this->posCompanyId;
+        $uid = 'fixture-notice-counter';
+        $modern = '1.13.74';
+        $legacy = '7.1.1';
+        $key = 'agent_device_beat_'.$id.'_'.md5($uid);
+        $start = now()->startOfSecond();
+        $this->travelTo($start->copy());
+        $agentKey = 'fictional-notice-agent';
+        DB::table('companies')->where('id', $id)->update(['agent_api_key' => $agentKey]);
+        $headers = ['Authorization' => 'Bearer '.$agentKey];
+        Cache::put('taxnest_agent_latest_release', ['tag' => null, 'assets' => [], 'available' => false], 600);
+        Cache::put('print_jobs_housekeeping_'.$id, 1, 600);
+        \Illuminate\Support\Facades\Http::preventStrayRequests();
+        $beat = fn ($v) => $this->postJson('/api/agent/heartbeat', ['device_uid' => $uid, 'version' => $v], $headers)
+            ->assertOk()->assertJsonPath('ok', true);
+        $poll = fn ($v) => $this->getJson("/api/agent/print-jobs?device_uid=$uid&version=$v&wait=0", $headers)
+            ->assertOk()->assertJsonPath('jobs', []);
+        // A finished fictional job can only take the ignored callback path. No spool or claim.
+        DB::table('pos_print_jobs')->insert(['id' => 77, 'company_id' => $id, 'device_uid' => $uid, 'status' => 'printed']);
+        $result = fn ($v) => $this->postJson('/api/agent/print-jobs/77/result',
+            ['device_uid' => $uid, 'version' => $v, 'success' => true], $headers)
+            ->assertOk()->assertJsonPath('ignored_stale_result', true);
+        $device = fn () => DB::table('pos_agent_devices')->where('company_id', $id)->where('device_uid', $uid)->first();
+        $release = \App\Models\AdminUser::create([
+            'name' => 'Release', 'email' => 'preview@example.test', 'password' => bcrypt('fiction'), 'role' => 'super_admin',
+        ]);
+        $admin = User::findOrFail($this->posAdminId);
+        $any = $this->makeUpdate('Ordinary notice', 'pos', false);
+        $targets = [];
+        foreach (['modern', 'legacy'] as $channel) {
+            $targets[$channel] = AppUpdate::create([
+                'title' => 'Only '.$channel, 'points' => ['Example'], 'audience' => 'pos',
+                'is_published' => true, 'recipient_role' => 'company_admin', 'windows_channel' => $channel,
+            ]);
+        }
+        $reach = function (?string $expected) use ($targets, $release, $admin, $id, $any) {
+            foreach ($targets as $channel => $target) {
+                $this->actingAs($release, 'admin')->postJson('/admin/app-updates/audience-preview', [
+                    'audience' => 'pos', 'audience_family' => 'all', 'audience_scope' => 'all',
+                    'recipient_role' => 'company_admin', 'windows_channel' => $channel,
+                ])->assertOk()->assertJsonPath('count', (int) ($expected === $channel));
+            }
+            $url = 'https://localhost/pos/whats-new/history';
+            $ids = $expected ? [$targets[$expected]->id, $any->id] : [$any->id];
+            $this->actingAs($admin, 'pos')->getJson($url.'?bell=live',
+                ['X-Notice-Context' => "pra:{$admin->id}:{$id}:1"])->assertOk()->assertJsonPath('unread', $ids);
+            $history = $this->get($url)->assertOk()->assertSee($any->title);
+            foreach ($targets as $channel => $target) {
+                if ($channel === $expected) $history->assertSee($target->title);
+                else $history->assertDontSee($target->title);
+            }
+        };
+
+        $beat($modern);
+        $stamp = $device()->notice_version_at;
+        $this->assertSame($start->toDateTimeString(), $stamp);
+        app()->instance('currentCompanyId', $id);
+        $this->actingAs($admin, 'pos')->withSession([auth('pos')->getName() => $admin->id])
+            ->getJson('https://localhost/pos/desktop/local-core-scope', [
+                'X-NestPOS-Counter-Resume' => '1', 'X-NestPOS-Head-Office' => '1', 'X-NestPOS-Device-Uid' => $uid,
+            ])->assertOk()->assertJsonPath('lease.head_office', true);
+        $reach('modern');
+        foreach ([5 => $poll, 70 => $result] as $second => $traffic) {
+            $this->travelTo($start->copy()->addSeconds($second));
+            Cache::forget($key);
+            $traffic($modern);
+            $this->assertSame(now()->toDateTimeString(), $device()->last_seen_at);
+            $this->assertSame($stamp, $device()->notice_version_at, 'Ordinary Agent traffic must preserve the original heartbeat');
+            $reach('modern');
+        }
+        $this->travelTo($start->copy()->addSeconds(119));
+        $reach('modern');
+        $this->travelTo($start->copy()->addSeconds(120));
+        $poll($modern);
+        $reach(null);
+        $beat($modern);
+        $reach('modern');
+        Cache::put($key, 1, 60);
+        $poll($legacy);
+        $this->assertNull($device()->notice_version_at);
+        Cache::forget($key);
+        $result($modern);
+        $reach(null);
+        $beat($legacy);
+        $poll($legacy);
+        $reach('legacy');
+        Cache::forget($key);
+        $poll($modern);
+        $result($legacy);
+        $reach(null);
+        $beat($modern);
+        $reach('modern');
+        $this->assertSame(0, AppUpdateSeen::count());
+        $this->assertSame('printed', DB::table('pos_print_jobs')->where('id', 77)->value('status'));
     }
 }

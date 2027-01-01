@@ -209,7 +209,11 @@ final class AtomicAndroidWebsitePublicationTest extends TestCase
     {
         $this->withoutVite();
         Http::fake(['*' => Http::response([], 404)]);
-        cache()->put('taxnest_agent_latest_release', ['available' => false], 60);
+        cache()->forget('taxnest_agent_latest_release:generation');
+        cache()->put('taxnest_agent_latest_release', [
+            'available' => true, 'tag' => 'v1.13.74', 'version' => '1.13.74',
+            'exe' => ['size' => 2097152], 'zip' => ['size' => 1048576],
+        ], 60);
         $versions = ['pos' => '1.2.0', 'di' => '1.0.3', 'caller' => '1.7.1', 'caller_plus' => '1.7.1'];
         foreach (TaxNestDownloads::ANDROID as $app => [$key, $name, $package]) {
             $version = $versions[$app] ?? '1.0.1';
@@ -224,6 +228,12 @@ final class AtomicAndroidWebsitePublicationTest extends TestCase
         $doc = new \DOMDocument();
         $this->assertTrue($doc->loadHTML($page->getContent(), LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING));
         $xpath = new \DOMXPath($doc);
+        $modern = "//h3[@data-download-app='windows']/../..";
+        $this->assertSame('Windows 10 / 11 · 64-bit (x64) · v1.13.74', $xpath->evaluate("normalize-space($modern/p[1])"));
+        foreach (['exe' => 'Download 64-bit EXE (2.0 MB)', 'zip' => '64-bit ZIP (1.0 MB)'] as $type => $label) {
+            $href = route('public.agent.download', ['type' => $type]);
+            $this->assertSame($label, $xpath->evaluate("normalize-space($modern//a[@href='$href'])"));
+        }
         foreach (['windows', ...array_keys(TaxNestDownloads::ANDROID)] as $app) {
             $heading = "//*[self::h3 or self::h4][@data-download-app='$app']";
             $this->assertSame(1, $xpath->query($heading)->length, $app);

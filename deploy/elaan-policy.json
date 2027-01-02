@@ -1,5 +1,5 @@
 {
   "mode": "deferred",
-  "base": "717a8b962dd8e28e01da6a3ff892289c54bdc363",
+  "base": "df5a3abf8d25e4f68aab357539552f05efd33225",
   "reason": "Defer receipt and KOT design, report export and existing mobile, counter, reporting, fee and Super Admin review notices. Keep the Digital Invoice draft for owner review and preserve customer read state. No archive activation or package publication. Defer the optional seller numbering notice until owner verification. No notice for internal dependency maintenance. Defer offline availability until installed-client checks and outlet proof. Defer company fee preference notices until billing review. Defer head-office offline enrollment until installed-client proof. Hold counter recovery notices for field verification. Hold kitchen alerts for field checks. Defer offline additions until outlet verification. Defer the PRA and FBR customer contact notice until owner review and counter verification. Hold table refresh notice pending counter verification. Preserve deferred publication while the announcement bell and read-only refresh are verified. Do not replay existing notices. Defer primary startup notice until installed checks. Defer Downloads presentation notices."
 }

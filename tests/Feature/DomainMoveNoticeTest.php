@@ -32,7 +32,7 @@ class DomainMoveNoticeTest extends TestCase
 
         // Eligibility moved to the shared bell query; both layouts must keep using it.
         $bellQuery = file_get_contents(app_path('Models/AppUpdate.php'));
-        $this->assertStringContainsString('self::forCompany($company, $panel)->forCompanyFamily($company)->published()->liveWindow()', $bellQuery);
+        $this->assertStringContainsString('self::forCompany($company, $panel, $userId)->forCompanyFamily($company)->published()->liveWindow()', $bellQuery);
 
         $posLayout = file_get_contents(resource_path('views/layouts/pos-app.blade.php'));
         $this->assertStringContainsString('if ($sharedDomainAgentNoticeLive)', $posLayout);

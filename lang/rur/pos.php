@@ -5651,6 +5651,8 @@ Report hone ke baad, bill lock ho jayega — mazeed edit ya delete nahi hoga. Ja
     'trb_subscribe_now' => 'Rukawat se bachne ke liye abhi subscribe karein.',
     'trb_grant_auto' => 'Aap ki payment verify hone tak aarzi access — :parts.',
     'trb_grant_admin' => 'Admin ki taraf se free access — :parts.',
+    'trb_full_day' => ':date ka poora din shamil hai (PKT)',
+    'trb_exact_cutoff' => ':date ko :time PKT par khatam',
     'trb_ends_today' => 'aaj khatam ho rahi hai',
     'trb_ends_1day' => ':date ko khatam — 1 din baqi',
     'trb_ends_days' => ':date ko khatam — :days din baqi',

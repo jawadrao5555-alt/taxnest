@@ -5649,6 +5649,8 @@ return [
     'trb_subscribe_now' => 'رکاوٹ سے بچنے کے لیے ابھی سبسکرائب کریں۔',
     'trb_grant_auto' => 'آپ کی ادائیگی کی تصدیق تک عارضی رسائی — :parts۔',
     'trb_grant_admin' => 'ایڈمن کی طرف سے مفت رسائی — :parts۔',
+    'trb_full_day' => ':date کا پورا دن شامل ہے (پاکستانی وقت)',
+    'trb_exact_cutoff' => 'پاکستانی وقت کے مطابق :date کو :time پر ختم',
     'trb_ends_today' => 'آج ختم ہو رہی ہے',
     'trb_ends_1day' => ':date کو ختم — ایک دن باقی',
     'trb_ends_days' => ':date کو ختم — :days دن باقی',

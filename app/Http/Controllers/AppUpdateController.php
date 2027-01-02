@@ -7,6 +7,7 @@ use App\Models\AppUpdateSeen;
 use App\Models\Company;
 use App\Models\SystemSetting;
 use App\Services\PosFeatureService;
+use App\Services\NoticeRecipients;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 
@@ -78,6 +79,65 @@ class AppUpdateController extends Controller
             'target_categories.*' => 'string|max:50',
         ]);
         $categories = $this->validatedCategories($request);
+        $filters = $this->recipientFilters($request);
+        return response()->json($this->preview($request, $categories, $filters));
+    }
+
+    private function recipientFilters(Request $request, ?AppUpdate $existing = null): array
+    {
+        if (!$request->hasAny(['recipient_role', 'windows_channel']) && !$this->restricted($existing)) return [];
+        $filters = $request->validate([
+            'recipient_role' => 'required|string|in:eligible,company_admin',
+            'windows_channel' => 'required|string|in:any,modern,legacy',
+        ]);
+        if (!NoticeRecipients::available()) {
+            throw ValidationException::withMessages(['recipient_role' => 'Recipient filters unavailable. Retry after the database upgrade.']);
+        }
+        if ($request->audience === 'di' && $filters['recipient_role'] !== 'eligible') {
+            throw ValidationException::withMessages(['recipient_role' => 'For Digital Invoicing select all eligible users.']);
+        }
+        if ($request->audience !== 'pos' && $filters['windows_channel'] !== 'any') {
+            throw ValidationException::withMessages(['windows_channel' => 'Choose PRA POS alone for a Windows Agent filter.']);
+        }
+        return $filters;
+    }
+
+    private function restricted(?AppUpdate $row): bool
+    {
+        return ($row?->recipient_role ?? 'eligible') !== 'eligible' || ($row?->windows_channel ?? 'any') !== 'any';
+    }
+
+    private function ensureRecipients(Request $request, ?array $categories, array $filters): void
+    {
+        if ($filters && !$this->preview($request, $categories, $filters)['count']) {
+            throw ValidationException::withMessages(['recipient_role' => 'No eligible companies. Check the recipient filters and fresh counter enrollment, then retry.']);
+        }
+    }
+
+    private function checkStoredRecipients(AppUpdate $row): void
+    {
+        if (!$this->restricted($row)) return;
+        $request = new Request([
+            'audience' => $row->audience, 'audience_family' => $row->audience_family ?: 'all',
+            'recipient_role' => $row->recipient_role, 'windows_channel' => $row->windows_channel,
+        ]);
+        $this->ensureRecipients($request, $row->target_categories, $this->recipientFilters($request));
+    }
+
+    private function preview(Request $request, ?array $categories, array $filters): array
+    {
+        $eligible = null;
+        $counterStats = null;
+        if ($filters) {
+            $candidates = NoticeRecipients::candidates($filters['recipient_role'], $filters['windows_channel']);
+            [$eligible, $devices] = $candidates;
+            if ($filters['windows_channel'] !== 'any') {
+                if (!$candidates[2]) {
+                    throw ValidationException::withMessages(['windows_channel' => 'Counter evidence unavailable. Retry after enrollment support is available.']);
+                }
+                $counterStats = ['mixed' => 0, 'unknown' => 0, 'stale' => 0, 'unbound' => 0];
+            }
+        }
         $counts = ['pra' => 0, 'fbr' => 0, 'di' => 0];
         $examples = [];
         foreach (Company::whereIn('product_type', ['pos', 'fbrpos', 'di'])
@@ -92,13 +152,28 @@ class AppUpdateController extends Controller
                 || ($categories && !array_intersect(AppUpdate::recipientCategories($company), $categories))) {
                 continue;
             }
+            if ($eligible !== null) {
+                if ($panel === 'di' ? $company->status !== 'approved' : $company->status === 'pending') continue;
+                if ($counterStats !== null) {
+                    $facts = $devices[$company->id] ?? ['unknown' => true];
+                    if (isset($eligible[$company->id]) && !NoticeRecipients::localCore($company)) {
+                        unset($eligible[$company->id]);
+                        $facts['unbound'] = true;
+                    }
+                    if (isset($facts['modern'], $facts['legacy'])) $counterStats['mixed']++;
+                    foreach (['unknown', 'stale', 'unbound'] as $flag) {
+                        if (isset($facts[$flag])) $counterStats[$flag]++;
+                    }
+                }
+                if (!isset($eligible[$company->id])) continue;
+            }
             $counts[$panel]++;
             if (count($examples) < 5) {
                 $examples[] = $company->name;
             }
         }
 
-        return response()->json(['count' => array_sum($counts), 'products' => $counts, 'examples' => $examples]);
+        return ['count' => array_sum($counts), 'products' => $counts, 'examples' => $examples, 'counters' => $counterStats, 'filters' => $filters];
     }
 
     public function store(Request $request)
@@ -121,6 +196,8 @@ class AppUpdateController extends Controller
             'target_categories.*' => 'string|max:50',
         ]);
         $categories = $this->validatedCategories($request);
+        $filters = $this->recipientFilters($request);
+        $this->ensureRecipients($request, $categories, $filters);
 
         $points = $this->parsePoints($request->points_text);
         if (empty($points)) {
@@ -134,7 +211,7 @@ class AppUpdateController extends Controller
             );
         }
 
-        $attributes = [
+        $attributes = $filters + [
             'title' => $request->title,
             'points' => $points,
             'image_path' => $this->storeImage($request),
@@ -193,6 +270,8 @@ class AppUpdateController extends Controller
             'target_categories.*' => 'string|max:50',
         ]);
         $categories = $this->validatedCategories($request);
+        $filters = $this->recipientFilters($request, $appUpdate);
+        $this->ensureRecipients($request, $categories, $filters);
 
         $points = $this->parsePoints($request->points_text);
         if (empty($points)) {
@@ -206,7 +285,7 @@ class AppUpdateController extends Controller
             );
         }
 
-        $data = [
+        $data = $filters + [
             'title' => $request->title,
             'points' => $points,
         ];
@@ -254,6 +333,7 @@ class AppUpdateController extends Controller
             return redirect('/admin/app-updates')->with('success', 'Update dobara elaan ho gaya — nayi announcement revision bani; purana seen/history record mehfooz hai.');
         }
 
+        if ($publishing) $this->checkStoredRecipients($appUpdate);
         $appUpdate->update(['is_published' => $publishing]);
 
         return redirect('/admin/app-updates')->with('success', 'Update ' . ($appUpdate->is_published ? 'published' : 'unpublished') . '.');
@@ -319,6 +399,7 @@ class AppUpdateController extends Controller
     {
         \Illuminate\Support\Facades\DB::transaction(function () use ($appUpdate) {
             $original = AppUpdate::whereKey($appUpdate->id)->lockForUpdate()->firstOrFail();
+            $this->checkStoredRecipients($original);
             if (\Illuminate\Support\Facades\Schema::hasColumn('app_updates', 'announcement_parent_id')) {
                 $recent = AppUpdate::where('announcement_parent_id', $original->id)
                     ->where('created_at', '>=', now()->subMinute())->first();
@@ -456,7 +537,7 @@ class AppUpdateController extends Controller
             return response()->json($snapshot)->header('Cache-Control', 'private, no-store');
         }
 
-        $updates = AppUpdate::forCompany($company, $panel)->forCompanyFamily($company)->published()
+        $updates = AppUpdate::forCompany($company, $panel, (int) $user->id)->forCompanyFamily($company)->published()
             ->orderByDesc('created_at')->orderByDesc('id')->paginate(20);
         $layout = ['pra' => 'pos-layout', 'fbr' => 'fbr-pos-layout', 'di' => 'app-layout'][$panel];
 
@@ -493,7 +574,7 @@ class AppUpdateController extends Controller
             || SystemSetting::get('pos_whats_new_enabled', '1') !== '1') {
             return response()->json(['ok' => false], 404);
         }
-        $query = AppUpdate::forCompany($company, $panel)->forCompanyFamily($company)->published()->liveWindow();
+        $query = AppUpdate::forCompany($company, $panel, (int) $user->id)->forCompanyFamily($company)->published()->liveWindow();
         if ($request->filled('update_id')) {
             $requestedId = (int) $request->input('update_id');
             $requested = AppUpdate::find($requestedId);

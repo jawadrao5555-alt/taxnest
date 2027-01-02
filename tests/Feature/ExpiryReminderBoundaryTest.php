@@ -234,6 +234,72 @@ class ExpiryReminderBoundaryTest extends TestCase
 
     // --------------------------------------------- overrideReminder (banner)
 
+    public static function bannerCutoffs(): array
+    {
+        return [
+            'start' => ['2027-01-31 00:00:00', null, 1, false],
+            'full day' => ['2027-02-01 00:00:00', '2027-01-31', 1, true],
+            'stale marker' => ['2027-01-31 00:00:00', '2027-01-29', 1, false],
+            'unreviewed' => ['2027-01-31 00:00:00', '2027-01-30', null, false],
+            'timed' => ['2027-01-31 13:05:09', '2027-01-30', 1, false],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('bannerCutoffs')]
+    public function test_shared_temporary_banner_distinguishes_last_day_from_cutoff(
+        string $instant, ?string $basis, ?int $admin, bool $full
+    ): void {
+        Carbon::setTestNow(Carbon::parse('2027-01-30 12:00:00', 'Asia/Karachi'));
+        $company = $this->company();
+        app()->instance('n', $company->id);
+        $cutoff = Carbon::parse($instant, 'Asia/Karachi');
+        $sub = $this->overrideSub($company, $cutoff, 15);
+        $sub->update(['override_by' => $admin, 'temporary_grant_basis' => $basis]);
+        $r = SubscriptionAccessService::overrideReminder($company);
+        $this->assertSame('2027-01-31', $r['until']);
+        $this->assertSame(1, $r['days_left']);
+        $this->assertSame(15, $r['invoices_left']);
+        $this->assertSame($full, $r['full_day']);
+        foreach (['en', 'rur', 'ur'] as $locale) {
+            app()->setLocale($locale);
+            $html = view('components.trial-reminder-banner')->render();
+            $this->assertTrue(app('translator')->hasForLocale('pos.trb_full_day', $locale));
+            $this->assertTrue(app('translator')->hasForLocale('pos.trb_exact_cutoff', $locale));
+            $expected = $full ? __('pos.trb_full_day', ['date' => '2027-01-31'])
+                : __('pos.trb_exact_cutoff', ['date' => '2027-01-31', 'time' => substr($instant, 11)]);
+            $this->assertStringContainsString($expected, $html);
+            $this->assertStringContainsString(__('pos.trb_inv_n', ['count' => 15]), $html);
+            $this->assertStringContainsString("sessionStorage.getItem('override_reminder_2027-01-30_1_15')", $html);
+            $this->assertStringContainsString("sessionStorage.setItem('override_reminder_2027-01-30_1_15', '1')", $html);
+            $this->assertStringContainsString($locale === 'ur' ? 'پاکستانی وقت' : 'PKT', $html);
+            if ($locale === 'en') {
+                $this->assertSame($full ? 'scheduled through the end of 2027-01-31 (PKT)'
+                    : 'ends on 2027-01-31 at '.substr($instant, 11).' PKT', $expected);
+            }
+        }
+        Carbon::setTestNow($cutoff->copy()->subSecond());
+        $this->assertNotNull(SubscriptionAccessService::overrideReminder($company));
+        Carbon::setTestNow($cutoff);
+        $this->assertNull(SubscriptionAccessService::overrideReminder($company));
+    }
+
+    public function test_shared_grace_banner_keeps_countdown(): void
+    {
+        Carbon::setTestNow(Carbon::parse('2027-01-30 12:00:00', 'Asia/Karachi'));
+        app()->setLocale('en');
+        $company = $this->company();
+        app()->instance('n', $company->id);
+        $sub = $this->overrideSub($company, now()->addDay()->startOfDay());
+        $sub->update(['override_type' => 'grace']);
+        foreach (['en', 'rur', 'ur'] as $locale) {
+            app()->setLocale($locale);
+            $html = view('components.trial-reminder-banner')->render();
+            $this->assertStringContainsString(__('pos.trb_ends_1day', ['date' => '2027-01-31']), $html);
+            $this->assertStringNotContainsString($locale === 'ur' ? 'پاکستانی وقت' : 'PKT', $html);
+            $this->assertStringContainsString('override_reminder_2027-01-30_1_x', $html);
+        }
+    }
+
     public function test_override_reminder_until_later_today(): void
     {
         $c = $this->company();
@@ -390,6 +456,60 @@ class ExpiryReminderBoundaryTest extends TestCase
         $this->assertTrue($notices()->where('type', 'override_reminder_2027-01-28')->exists());
         Carbon::setTestNow(Carbon::parse('2027-01-29 00:00:00', 'Asia/Karachi'));
         $this->assertNull(SubscriptionAccessService::overrideReminder($converted));
+    }
+
+    public static function temporaryReminderCases(): array
+    {
+        return [
+            // Both pairs use the same notification date but end 24 hours apart.
+            'January 1 reviewed' => ['2027-01-01', '2027-01-02 00:00:00', '2027-01-01', 1, 'through the end of 01 Jan 2027 (PKT).'],
+            'January 1 unmarked' => ['2027-01-01', '2027-01-01 00:00:00', null, 1, 'ends on 01 Jan 2027 at 00:00:00 PKT.'],
+            'January 31 reviewed' => ['2027-01-31', '2027-02-01 00:00:00', '2027-01-31', 1, 'through the end of 31 Jan 2027 (PKT).'],
+            'January 31 unmarked' => ['2027-01-31', '2027-01-31 00:00:00', null, 1, 'ends on 31 Jan 2027 at 00:00:00 PKT.'],
+            'stale marker' => ['2027-01-31', '2027-01-31 00:00:00', '2027-01-29', 1, 'ends on 31 Jan 2027 at 00:00:00 PKT.'],
+            'no granting admin' => ['2027-01-31', '2027-01-31 00:00:00', '2027-01-30', null, 'ends on 31 Jan 2027 at 00:00:00 PKT.'],
+            'timed with marker' => ['2027-01-31', '2027-01-31 13:05:09', '2027-01-30', 1, 'ends on 31 Jan 2027 at 13:05:09 PKT.'],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('temporaryReminderCases')]
+    public function test_temporary_email_distinguishes_selected_day_from_exact_cutoff(
+        string $day, string $instant, ?string $basis, ?int $admin, string $ending
+    ): void {
+        Carbon::setTestNow(Carbon::parse($day.' 12:00:00', 'Asia/Karachi')->subDays(2));
+        $company = $this->company(['email' => 'boundary@example.test']);
+        $cutoff = Carbon::parse($instant, 'Asia/Karachi');
+        $sub = $this->overrideSub($company, $cutoff, 15);
+        $sub->update(['override_by' => $admin, 'temporary_grant_basis' => $basis]);
+
+        $this->runCommand();
+        $this->runCommand();
+
+        Mail::assertSentCount(1);
+        Mail::assertSent(\App\Mail\TrialReminderMail::class, fn ($mail) =>
+            $mail->hasTo($company->email) && str_ends_with($mail->headline, $ending)
+            && str_contains($mail->paragraphs[0], 'before your free access ends'));
+        $this->assertSame(['override_reminder_'.$day], Notification::where('company_id', $company->id)->pluck('type')->all());
+        $sub->refresh();
+        $this->assertSame($instant, $sub->override_until->toDateTimeString());
+        $this->assertSame($basis, $sub->temporary_grant_basis);
+        $this->assertSame(15, $sub->free_invoice_limit);
+        Carbon::setTestNow($cutoff->copy()->subSecond());
+        $this->assertTrue($sub->hasActiveOverride());
+        Carbon::setTestNow($cutoff);
+        $this->assertFalse($sub->hasActiveOverride());
+    }
+
+    public function test_grace_reminder_retains_existing_text_and_deduplication(): void
+    {
+        $company = $this->company();
+        $this->overrideSub($company, now()->addDay())->update(['override_type' => 'grace']);
+        $this->runCommand();
+        $this->runCommand();
+        Mail::assertSentCount(1);
+        Mail::assertSent(\App\Mail\TrialReminderMail::class, fn ($mail) =>
+            $mail->headline === 'The free access granted to Boundary Test Co ends on 02 Aug 2026.'
+            && str_ends_with($mail->paragraphs[0], 'before that date.'));
     }
 
     public function test_override_email_window_boundaries(): void
